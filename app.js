@@ -96,10 +96,10 @@ const accounts = {
   planner: { name: "Nadia Wirawan", email: "nadia@pln.example", group: "internal", initials: "NW" },
   internal: { name: "Aditya Pratama", email: "aditya@pln.example", group: "internal", initials: "AP" },
   auditor: { name: "Faris Pradana", email: "faris@pln.example", group: "internal", initials: "FP" },
-  auditee: { name: "Dewi Larasati", email: "dewi@pln.example", group: "internal", initials: "DL" },
-  reviewerUnit: { name: "Maya Hapsari", email: "maya@pln.example", group: "internal", initials: "MH" },
+  auditee: { name: "Dewi Larasati", email: "dewi@pln.example", group: "internal", initials: "DL", unitCodes: ["PLT-A", "HO"] },
+  reviewerUnit: { name: "Maya Hapsari", email: "maya@pln.example", group: "internal", initials: "MH", unitCodes: ["PLT-A"] },
   corporate: { name: "Yoga Santoso", email: "yoga@pln.example", group: "internal", initials: "YS" },
-  smt: { name: "Tari Sasmita", email: "tari@pln.example", group: "internal", initials: "TS" },
+  smt: { name: "Tari Sasmita", email: "tari@pln.example", group: "internal", initials: "TS", unitCodes: ["PLT-A", "HO"] },
   admin: { name: "Bagus Saputra", email: "bagus@pln.example", group: "internal", initials: "BS" },
   itd: { name: "Tegar Dwi", email: "tegar@pln.example", group: "internal", initials: "TD" },
   writer: { name: "Siti Rahma", email: "siti@pln.example", group: "internal", initials: "SR" },
@@ -113,8 +113,8 @@ const accounts = {
   externalChesna: { name: "Ardi Saputra", email: "ardi@chesna.example", group: "external", initials: "AS" },
   externalChesnaMember: { name: "Dita Putri", email: "dita@chesna.example", group: "external", initials: "DP" }
 };
-try { role = sessionStorage.getItem(sessionKey); } catch { role = null; }
-if (!Object.hasOwn(accounts, role)) role = null;
+for (const organization of state.samples.organizations || []) registerPreviewOrganization(organization);
+restorePreviewSession();
 screen = role ? "dashboard" : "login";
 const states = {
   draft: { text: "Belum ditetapkan", tone: "warning" },
@@ -191,18 +191,29 @@ function go(target, findingId) {
 }
 
 function enterAccount(account, target = "dashboard", findingId) {
-  role = account;
-  try { sessionStorage.setItem(sessionKey, role); } catch {}
+  const builtIn = Object.hasOwn(accounts, account);
+  const user = builtIn ? null : directoryPerson(account);
+  const first = user?.active && user.grants.find(grant => resolvePreviewGrant(grant) &&
+    (grant.unit || [...state.auditUnits, ...state.externalAudits].some(row => previewGrantMatches(grant, row))));
+  if (!builtIn && !first) return false;
+  activeIdentity = account;
+  activeGrant = "";
+  if (builtIn) role = account;
+  else selectPreviewRole(first.id);
+  savePreviewSession();
   go(target, findingId);
+  return true;
 }
 
 function canOpen(target) {
   if (!role) return target === "login";
   if (target === "dashboard" || target === "sample-guide") return true;
-if (target === "audit-log") return ["admin", "itd"].includes(role);
+  if (!previewRouteAllowed(target)) return false;
+  if (target === "access-management") return accessIsAdmin();
+  if (target === "audit-log") return accessIsAdmin();
   if (target === "audit-report") return ["planner", "corporate", "smt", "reviewerUnit", "auditor", "internal"].includes(role);
   if (target === "docs") return canOpen("external-detail") && state.external.status !== "draft";
-  if (target === "external-list") return role === "planner" || visibleExternalAudits().length > 0;
+  if (target === "external-list") return !directoryPerson() && role === "planner" || visibleExternalAudits().length > 0;
   if (target === "external-detail") return visibleExternalAudits().some(row => row.id === state.activeExternal);
 
   return canOpenInternal(target) || canOpenDocuments(target);
@@ -289,7 +300,7 @@ function externalDetail() {
   const summary = panel("Penugasan lembaga sertifikasi", `<div class="panel-body">${facts([["Lembaga", escapeHTML(ext.body)], ["Lead Auditor", accounts[externalLead(ext)].name],
     ["Anggota", externalTeam(ext).slice(1).map(actor => accounts[actor].name).join(", ") || "—"],
     ["Jadwal", escapeHTML(auditDateLabel(ext))], ["Audit Plan lembaga", escapeHTML(ext.plan?.name || "Belum diunggah")]], "inline")}
-    ${ext.plan?.fileId ? button("Unduh Audit Plan lembaga", "external-plan-download", "small") : ""}</div>`);
+    ${ext.plan ? button("Unduh Audit Plan lembaga", "external-plan-download", "small") : ""}</div>`);
   const checklist = ext.checklist ? checklistMarkup(ext.checklist, true) : "";
   const intro = header("Audit Eksternal", externalMeta(), badge(status.text, status.tone));
   if (["closing", "final"].includes(ext.status)) return intro + `<div class="section-gap">${button("Dokumen audit", "docs", "small")}</div>` + lkpkView(true);
@@ -427,15 +438,15 @@ const guides = {
     ["Tinjau hasil LKPK", "Periksa seluruh temuan serta kolom wajib sebelum menyetujui."],
     ["Setujui dan berkomitmen", "Centang komitmen tindak lanjut. LKPK dikunci dan diteruskan ke Lead Auditor."]
   ] },
-  admin: { scope: "Bank pertanyaan, default tenggat NC, dan penugasan auditor eksternal.", steps: [
+  admin: { scope: "Akun contoh, peran khusus, bank pertanyaan, tenggat NC, dan akses auditor eksternal.", steps: [
     ["Buka Bank Pertanyaan", "Tambah pertanyaan contoh untuk checklist yang dihasilkan saat penetapan."],
     ["Atur tenggat NC", "Tentukan default Major dan Minor. Status lewat tenggat ditampilkan sebagai indikator."],
-    ["Kelola akses eksternal", "Aktifkan akses akun contoh untuk audit yang ditugaskan."]
+    ["Kelola akun dan penugasan", "Buka Manajemen Akun dan Hak Akses. Buat akun contoh, pilih peran, lalu tetapkan Audit Unit. Untuk auditor eksternal, gunakan menu Akses Eksternal."]
   ] },
-  itd: { scope: "Audit log dan peninjauan akses.", steps: [
+  itd: { scope: "Audit log, peran khusus, dan penugasan akses.", steps: [
     ["Buka Audit Log", "Periksa riwayat perubahan berdasarkan pengguna dan waktu."],
     ["Tinjau perubahan", "Buka detail aktivitas untuk melihat nilai sebelum dan sesudah."],
-    ["Cek penugasan", "Koordinasikan pembuatan akun produksi melalui ITD."]
+    ["Atur penugasan", "Di Manajemen Akun dan Hak Akses, buat peran khusus dan tetapkan Audit Unit untuk akun yang tersedia."]
   ] },
   external: { scope: "Audit eksternal PT Sucofindo yang ditugaskan.", steps: [
     ["Buka penugasan", "Setelah SMT HO menetapkan jadwal, catat temuan dari akun contoh auditor eksternal."],
@@ -473,23 +484,26 @@ function dashboard() {
     <div class="task-end">${badge(task.phase, task.tone)}${taskLink(task)}</div></article>`;
   const taskGroups = summary.filter(group => group.items.length || group.status === "action").map(group =>
     panel(group.label, group.items.length ? group.items.map(card).join("") : '<div class="panel-body"><p>Belum ada tugas yang perlu Anda tangani.</p></div>')).join("");
+  const exports = canOpen("audit-report") ? panel("Rekap audit", '<div class="panel-body actions">' +
+    button("Lihat rekap audit", "audit-report", "small") + actionLink("Ekspor Excel", "ops-summary-xlsx", "dashboard", "small") +
+    actionLink("Ekspor PDF", "ops-summary-pdf", "dashboard", "small") + '</div>') : "";
   return `<div class="dashboard">
-    ${header("Ringkasan pekerjaan", `Selamat datang, ${accounts[role].name}.`, button("Panduan skenario uji", "sample-guide", "small"))}
+    ${header("Ringkasan pekerjaan", `Selamat datang, ${escapeHTML(actingName())}.`, button("Panduan skenario uji", "sample-guide", "small"))}
     <section class="dash-summary" aria-label="Ringkasan pekerjaan">
       ${summary.map(group => `<article class="panel"><div class="panel-body"><h2>${group.label}</h2><strong class="dash-number">${group.items.length}</strong></div></article>`).join("")}
     </section>
     <div class="layout">
       <div class="stack">${taskGroups}</div>
       <aside class="stack context" aria-label="Akses akun">
-        <section class="panel"><div class="panel-accent"></div><div class="panel-body"><h2>Akses Anda</h2>${facts([["Peran", roles[role]], ["Lingkup", (guides[role] || guides.external).scope]])}
-          <div class="section-gap">${button("Mulai tur", "start-tour", "small")}</div></div></section>
+        <section class="panel"><div class="panel-accent"></div><div class="panel-body"><h2>Akses Anda</h2>${facts([["Peran", escapeHTML(currentPreviewRoleName())], ["Lingkup", currentPreviewContext() ? escapeHTML(currentAuditMeta()) : (guides[role] || guides.external).scope]])}
+          <div class="section-gap">${button("Mulai tur", "start-tour", "small")}</div></div></section>${exports}
       </aside>
     </div></div>`;
 }
 
 function renderLogin() {
-  const sampleAccounts = Object.entries(accounts).filter(([, value]) => value.group === loginType);
-  const roleOptions = (list) => list.map(([key]) => `<option value="${key}" ${key === selectedAccount ? "selected" : ""}>${roles[key]}</option>`).join("");
+  const sampleAccounts = previewLoginAccounts().filter(([, value]) => value.group === loginType);
+  const roleOptions = (list) => list.map(([key]) => `<option value="${key}" ${key === selectedAccount ? "selected" : ""}>${escapeHTML(previewIdentityLabel(key))}</option>`).join("");
   const options = loginType === "external" ? roleOptions(sampleAccounts) :
     `<optgroup label="Audit dan unit">${roleOptions(sampleAccounts.filter(([key]) => !documentRoles.includes(key)))}</optgroup>
      <optgroup label="Dokumen">${roleOptions(sampleAccounts.filter(([key]) => documentRoles.includes(key)))}</optgroup>`;
@@ -546,6 +560,7 @@ function render(restoreScroll = true) {
   workspace.hidden = !role;
   document.getElementById("skip").hidden = !role;
   if (!role) { renderLogin(); return; }
+  if (!canOpen(screen)) screen = "dashboard";
 
   const current = screen === "external-detail" ? "external-list" : screen === "document-record" ? "library" : screen;
   const externalLabel = isExternalActor() ? "Audit yang ditugaskan" : "Audit Eksternal";
@@ -553,29 +568,36 @@ function render(restoreScroll = true) {
       ["program", "Program & Rencana Audit"], ["audit-plan", "Audit Plan"], ["assignment", "Penugasan Audit"], ["fieldwork", "Pelaksanaan Audit"],
     ["audit-checklist", "Checklist Audit"], ["lkpk", "LKPK"], ["internal-follow", "Tindak Lanjut Internal"],
     ["corporate-review", "Ringkasan Audit"], ["audit-report", "Laporan Konsolidasi"], ["audit-log", "Audit Log"], ["audit-deadlines", "Tenggat Temuan"], ["audit-master", "Master Audit"],
-    ["sample-admin", "Akses Eksternal"], ["sample-notices", "Notifikasi Tugas"],
+    ["sample-admin", "Akses Eksternal"], ["access-management", "Manajemen Akun dan Hak Akses"], ["sample-notices", "Notifikasi Tugas"],
     ["external-list", externalLabel]
   ];
   const docLinks = [["docs", "Dokumen Audit Eksternal"], ["library", "Pustaka Dokumen"], ["digital-form", "Formulir Digital"]];
   document.getElementById("navigation").innerHTML = navButton(`${icon("dashboard")} Dasbor`, "dashboard", current === "dashboard") +
     menuGroup("audit", "Audit Management", auditLinks, current) + menuGroup("documents", "Document Management", docLinks, current) +
     navButton(`${icon("info")} Tur interaktif`, "start-tour", false) + navButton("Panduan skenario uji", "sample-guide", current === "sample-guide");
-  const account = accounts[role];
-  document.getElementById("identity").innerHTML = `<strong>${account.name}</strong><span>Menu sesuai hak akses</span>`;
-  const identity = `<span class="avatar" aria-hidden="true">${account.initials}</span><div class="account-summary"><strong>${account.name}</strong><span>${roles[role]}</span></div>`;
+  const account = previewIdentityRecord();
+  document.getElementById("identity").innerHTML = `<strong>${escapeHTML(account.name)}</strong><span>Menu sesuai hak akses</span>`;
+  const identity = `<span class="avatar" aria-hidden="true">${escapeHTML(account.initials)}</span><div class="account-summary"><strong>${escapeHTML(account.name)}</strong><span>${escapeHTML(currentPreviewRoleName())}</span></div>`;
   const label = Object.hasOwn(documentPages, screen) || screen === "docs" ? "Document Management" : ["external-list", "external-detail"].includes(screen) ? "Audit Eksternal" : "IMS Workspace";
   const title = label === "IMS Workspace" ? `${icon("workspace")} ${label}` : label;
   const search = ["internal", "auditor"].includes(role) && label === "IMS Workspace" ? `<form class="audit-search" role="search" aria-label="Cari audit atau temuan">
     <label class="sr-only" for="search-audit">Cari nomor audit atau temuan</label>${icon("search")}<input id="search-audit" name="query" type="search" placeholder="Cari nomor audit atau temuan" required>
   </form>` : "";
   document.getElementById("topbar").innerHTML = `<div class="topbar-main"><div class="topbar-title${label === "IMS Workspace" ? "" : " module"}">${title}</div>${search}</div>
-    <div class="account">${identity}${button("Keluar", "logout", "quiet small")}</div>`;
+    <div class="account">${identity}${directoryPerson() ? button("Pilih peran", "preview-role", "small") : ""}${button("Keluar", "logout", "quiet small")}</div>`;
   const breadcrumbs = { dashboard: "IMS Workspace / Ringkasan", "external-list": "Audit Management / Audit Eksternal",
-    "audit-log": "Audit Management / Audit Log", "audit-report": "Audit Management / Laporan Konsolidasi",
+    "audit-log": "Audit Management / Audit Log", "audit-report": "Audit Management / Laporan Konsolidasi", "access-management": "Audit Management / Hak Akses",
     "external-detail": "Audit Management / Audit Eksternal / " + auditIdentifier(true), docs: "Document Management / " + auditIdentifier(true) + " / Dokumen audit", "sample-guide": "IMS Workspace / Panduan skenario uji" };
   const crumb = breadcrumbs[screen] ?? (Object.hasOwn(documentTitles, screen) ? `Document Management / ${documentTitles[screen]}` : `Audit Management / ${auditTitles[screen]}`);
-  const templates = { dashboard, ...auditPages, ...documentPages, closing: internal, lkpk: internal, "audit-log": auditLogPage, "audit-report": reportView, "external-list": externalList, "external-detail": externalDetail, docs: documentView, "sample-guide": sampleGuide };
+  const templates = { dashboard, ...auditPages, ...documentPages, closing: internal, lkpk: internal, "audit-log": auditLogPage, "audit-report": reportView,
+    "access-management": accessManagement, "external-list": externalList, "external-detail": externalDetail, docs: documentView, "sample-guide": sampleGuide };
   page.innerHTML = `<div class="workspace-content"><p class="crumb">${crumb}</p>${templates[screen]()}</div>`;
+  if (directoryPerson()) {
+    for (const control of page.querySelectorAll("button[data-action]")) {
+      const target = control.dataset.action;
+      if (navigation.has(target) ? !canOpen(target) : !previewActionAllowed(target)) control.hidden = true;
+    }
+  }
   const footer = page.querySelector(".actionbar");
   if (footer) page.append(footer);
   page.firstElementChild.scrollTop = scrollTop;
@@ -645,20 +667,24 @@ function externalAction(action, id) {
       if (!schedule || !reason) return schedule ? dialogError("Isi alasan revisi.") : false;
       const previous = auditDateLabel(ext);
       Object.assign(ext, schedule);
-      (ext.scheduleHistory ??= []).push({ before: previous, after: auditDateLabel(ext), reason, by: accounts[role].name, at: new Date().toISOString() });
+      const history = ext.scheduleHistory ??= [];
+      history.push({ version: history.length + 2, before: previous, after: auditDateLabel(ext), reason, by: actingName(), at: new Date().toISOString() });
       auditNotice([...externalTeam(ext), "smt", "reviewerUnit", "corporate"], "Jadwal audit eksternal direvisi", ext.id + " · " + ext.unit);
       commit("Revisi jadwal tersimpan.");
     });
   }
   if (action === "external-schedule" && role === "planner" && ext.status === "draft") {
-    return openDialog("Tetapkan audit eksternal", externalMeta(), scheduleFields(ext) +
-      field("plan", "Audit Plan dari lembaga", '<input type="file" id="plan" name="plan" accept=".pdf,.docx,.xlsx">', "Opsional · maksimum 8 MB"), "Tetapkan jadwal", async data => {
+    return openDialog("Tetapkan audit eksternal", externalMeta(), scheduleFields(ext) + externalTeamFields(ext) +
+      field("plan", "Audit Plan dari lembaga", '<input type="file" id="plan" name="plan" accept=".pdf,.docx,.xlsx">', "Opsional · maksimum 8 MB") +
+      '<label class="check-option"><input type="checkbox" name="sample-plan"> Gunakan Audit Plan contoh</label>', "Tetapkan jadwal", async data => {
+        const schedule = readSchedule(data);
+        const team = readExternalTeam(ext, data);
+        if (!schedule) return false;
+        if (!team) return dialogError("Pilih Lead Auditor dari lembaga yang sesuai.");
         const plan = await storeAuditEvidence(data.get("plan"));
         if (plan === false) return;
-        const schedule = readSchedule(data);
-        if (!schedule) return;
-        ext.plan = plan;
-        Object.assign(ext, schedule);
+        ext.plan = plan || (data.has("sample-plan") ? { name: "Audit-Plan-" + ext.id + "-contoh.pdf", sample: true } : null);
+        Object.assign(ext, schedule, team);
         ext.status = "assigned";
         auditNotice([...externalTeam(ext), "smt", "reviewerUnit", "corporate"], "Audit eksternal ditetapkan", ext.id + " · " + ext.unit);
         commit("Jadwal audit eksternal ditetapkan.");
@@ -730,7 +756,7 @@ function setLoginType(type) {
 
 function fillSample() {
   const select = document.getElementById("sample-role");
-  const account = accounts[select.value];
+  const account = previewLoginAccounts().find(([id]) => id === select.value)?.[1];
   if (!account || account.group !== loginType) return;
   document.getElementById("email").value = account.email;
   document.getElementById("password").value = samplePassword;
@@ -747,12 +773,14 @@ function togglePassword() {
   control.innerHTML = icon(show ? "eyeOff" : "eye");
 }
 
-function logOut(nextAccount = role) {
+function logOut(nextAccount = activeIdentity || role) {
   setMobileNavigation(false);
-  loginType = accounts[nextAccount].group;
+  loginType = accounts[nextAccount]?.group || "internal";
   selectedAccount = nextAccount;
   role = null;
-  try { sessionStorage.removeItem(sessionKey); } catch {}
+  activeIdentity = "";
+  activeGrant = "";
+  try { sessionStorage.removeItem(sessionKey); sessionStorage.removeItem(sessionKey + ":grant"); } catch {}
   clearTimeout(toastTimer);
   toast.classList.remove("visible");
   screen = "login";
@@ -768,6 +796,10 @@ function resetSample() {
       catch { return dialogError("Penyimpanan PDF lokal belum dapat diatur ulang. Coba lagi."); }
     }
     state = prepareWorkspace(structuredClone(demo));
+    for (const id of Object.keys(accounts).filter(id => id.startsWith("lembaga-"))) {
+      delete accounts[id];
+      delete roles[id];
+    }
     storedAuditSnapshot = structuredClone(auditLogBefore());
     try { localStorage.removeItem(storageKey); } catch {}
     clearOnboarding();
@@ -778,7 +810,7 @@ function resetSample() {
   });
 }
 
-const navigation = new Set(["dashboard", "sample-guide", "closing", "lkpk", "external-list", "external-detail", "docs", "audit-log", "audit-report", ...Object.keys(auditPages), ...Object.keys(documentPages)]);
+const navigation = new Set(["dashboard", "sample-guide", "closing", "lkpk", "external-list", "external-detail", "docs", "audit-log", "audit-report", "access-management", ...Object.keys(auditPages), ...Object.keys(documentPages)]);
 const loginActions = { "login-type": setLoginType, "fill-account": fillSample, "show-password": togglePassword, "reset-sample": resetSample };
 function setMobileNavigation(open) {
   const nav = document.getElementById("navigation");
@@ -793,6 +825,7 @@ const handlers = {
   "toggle-nav": () => setMobileNavigation(document.getElementById("navigation").dataset.expanded !== "true"),
   "repository-history": repositoryHistory,
   "repository-pdf": repositoryPDF,
+  "preview-role": choosePreviewRole,
 
   logout: logOut,
   upload
@@ -805,7 +838,10 @@ document.addEventListener("click", event => {
   if (action === "cancel-dialog") { if (!savingForm) dialog.close(); }
   else if (!role) loginActions[action]?.(id);
   else if (navigation.has(action)) go(action, id);
+  else if (!previewActionAllowed(action)) return;
   else if (handlers[action]) handlers[action](id);
+  else if (action.startsWith("access-")) accessAction(action, id);
+  else if (action.startsWith("catalog-")) catalogAction(action, id);
   else if (action.startsWith("sample-")) sampleAction(action, id);
   else if (action.startsWith("ops-")) opsAction(action, id);
   else if (action.startsWith("lkpk-")) lkpkWorkflowAction(action, id);
@@ -824,15 +860,14 @@ login.addEventListener("submit", event => {
   event.preventDefault();
   const values = new FormData(event.target);
   const email = String(values.get("email")).trim().toLowerCase();
-  const account = Object.entries(accounts).find(([, item]) => item.email === email && item.group === loginType);
-  if (!account || values.get("password") !== samplePassword) {
+  const account = previewLoginAccounts().find(([, item]) => item.email === email && item.group === loginType);
+  if (!account || values.get("password") !== samplePassword || !enterAccount(account[0])) {
     const error = document.getElementById("login-error");
     error.textContent = "Email atau kata sandi belum cocok. Gunakan akun contoh yang tersedia.";
     error.hidden = false;
     document.getElementById("password").focus();
     return;
   }
-  enterAccount(account[0]);
   startOnboarding(true);
 });
 

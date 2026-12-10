@@ -18,8 +18,14 @@ function sampleAdmin() {
 }
 
 function sampleNoticeView() {
-  const notices = state.samples.notices.filter(notice => notice.recipients.includes(role));
-  const rows = notices.map(notice => `<article class="dash-item"><div><h3>${escapeHTML(notice.title)}</h3><p>${escapeHTML(notice.detail)}</p><p class="meta">${localeAuditTime(notice.at)}${notice.email ? " · Email tautan LKPK (simulasi)" : ""}</p></div></article>`).join("");
+  const visibleIds = new Set([...visibleAuditUnits(), ...visibleExternalAudits()].map(row => row.id));
+  const rows = state.samples.notices.map((notice, index) => {
+    if (!notice.recipients.includes(role) && !notice.recipients.includes(activeIdentity) || notice.audit && !visibleIds.has(notice.audit)) return "";
+    const label = notice.email ? "Buka tautan LKPK" : notice.lkpk ? "Buka LKPK" : "Buka audit";
+    return `<article class="dash-item"><div><h3>${escapeHTML(notice.title)}</h3><p>${escapeHTML(notice.detail)}</p>
+      <p class="meta">${localeAuditTime(notice.at)}${notice.email ? " · Simulasi email LKPK" : ""}</p></div>
+      ${notice.audit ? actionLink(label, "sample-open-notice", index, "small") : ""}</article>`;
+  }).join("");
   return `${header("Notifikasi tugas", "Pemberitahuan audit untuk peran Anda", badge(simulation))}
     ${panel("Kotak masuk", rows || '<div class="panel-body">Belum ada notifikasi.</div>')}`;
 }
@@ -46,6 +52,13 @@ function switchSampleAccount(account) {
 }
 
 function sampleAction(action, id) {
+  if (action === "sample-open-notice") {
+    const notice = state.samples.notices[Number(id)];
+    if (!notice?.audit || !notice.recipients.includes(role) && !notice.recipients.includes(activeIdentity) || !previewScopeAllows(notice.audit)) return;
+    if (notice.audit.startsWith("EXT-") && visibleExternalAudits().some(row => row.id === notice.audit)) return openExternalUnit(notice.audit);
+    if (visibleAuditUnits().some(row => row.id === notice.audit)) return openAuditUnit(notice.audit, notice.lkpk ? "lkpk" : undefined);
+    return notify("Audit pada notifikasi ini sudah di luar cakupan akses Anda.");
+  }
   if (role !== "admin") return;
   if (action === "sample-deadline-rule") {
     const current = state.samples.deadlineRule;
@@ -66,17 +79,16 @@ function sampleAction(action, id) {
   if (action === "sample-access") {
     const row = state.externalAudits.find(item => item.id === id);
     if (!row) return;
-    const roster = externalRoster[row.body];
-    const fields = selectValues("lead", "Lead Auditor eksternal", roster.map(actor => [actor, accounts[actor].name]), externalLead(row)) +
-      masterCheckboxes("members", "Anggota tim", roster.map(actor => [actor, accounts[actor].name]), externalTeam(row).slice(1)) +
+    const fields = externalTeamFields(row) +
       optionalInput("from", "Berlaku mulai", row.accessFrom || "", "date") + optionalInput("until", "Berlaku sampai", row.accessUntil || "", "date") +
       `<label class="check-option"><input type="checkbox" name="enabled" value="yes"${row.access ? " checked" : ""}> Aktifkan akses</label>`;
     return openDialog("Atur penugasan akun eksternal", escapeHTML(row.id + " · " + row.body), fields, "Simpan penugasan", data => {
       const from = data.get("from"), until = data.get("until");
       if (from && until && from > until) return dialogError("Masa berlaku penugasan tidak valid.");
-      const lead = data.get("lead");
-      if (row.lkpk.stage !== "draft" && lead !== externalLead(row)) return dialogError("Lead Auditor sudah tercatat pada alur persetujuan.");
-      Object.assign(row, { access: data.has("enabled"), accessFrom: from, accessUntil: until, leadActor: lead, members: data.getAll("members").filter(actor => actor !== lead) });
+      const team = readExternalTeam(row, data);
+      if (!team) return dialogError("Pilih Lead Auditor dari lembaga yang sesuai.");
+      if (row.lkpk.stage !== "draft" && team.leadActor !== externalLead(row)) return dialogError("Lead Auditor sudah tercatat pada alur persetujuan.");
+      Object.assign(row, team, { access: data.has("enabled"), accessFrom: from, accessUntil: until });
       state.samples.externalAccess = true;
       commit("Penugasan akun eksternal diperbarui.");
     });
@@ -110,6 +122,7 @@ function downloadPreviewBlob(filename, blob) {
   link.href = url;
   link.download = filename;
   link.click();
+  recordPreviewDownload(filename);
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 

@@ -4,7 +4,7 @@ const unitMaster = [
   { code: "PLT-A", name: "Unit Pembangkit A", type: "UBP", city: "Jakarta" },
   { code: "PLT-B", name: "Unit Pembangkit B", type: "UBP", city: "Bandung" },
   { code: "UBH-01", name: "Unit Bisnis Pemeliharaan", type: "UBH", city: "Surabaya" },
-  { code: "PLTA-01", name: "PLTA Sub Unit", type: "Sub Unit · PLT-A", city: "Purwakarta" },
+  { code: "PLTA-01", name: "PLTA Sub Unit", type: "Sub Unit", city: "Purwakarta", parent: "PLT-A" },
   { code: "HO", name: "Head Office", type: "HO", city: "Jakarta" }
 ];
 const areaMaster = ["Operasi", "Pemeliharaan", "Logistik & Warehouse", "Keuangan", "Sistem Manajemen", "Lingkungan", "K3"];
@@ -16,8 +16,10 @@ const externalRoster = {
 };
 const auditCycles = ["NS", "SI", "SII", "R"];
 const auditDetails = ["Online", "Stage I", "Stage II", "Sub Unit"];
+const planDetails = { documents: "Dokumentasi terkait", facilities: "Fasilitas", distribution: "Distribusi laporan" };
 const exampleProgram = { id: "PRG-2026-01", title: "Audit IMS Semester II", start: "2026-07-01", end: "2026-12-31",
-  objectives: "Menilai kesesuaian penerapan IMS.", scope: "Audit internal unit dan Head Office.", status: "Draft", letter: "", noticeLetter: "" };
+  objectives: "Menilai kesesuaian penerapan IMS.", scope: "Audit internal unit dan Head Office.", status: "Draft", letter: "", noticeLetter: "",
+  documents: "Prosedur IMS, checklist, dan laporan audit sebelumnya.", facilities: "Ruang rapat dan akses area audit.", distribution: "SMT HO, SMT Unit, MR Unit, dan tim audit." };
 
 function initialUnit() {
   const audit = createAuditScenario();
@@ -49,6 +51,7 @@ function prepareWorkspace(data) {
   if (!data.externalAudits.some(row => row.id === data.activeExternal)) data.activeExternal = data.externalAudits[0].id;
   data.agendaImports ||= [];
   data.auditLog ||= [];
+  data.directory ||= { people: {}, profiles: [] };
   for (const key of ["audit", "findings", "finalized"]) {
     delete data[key];
     Object.defineProperty(data, key, {
@@ -62,6 +65,10 @@ function prepareWorkspace(data) {
     return data.externalAudits.find(row => row.id === data.activeExternal);
   } });
   data.samples = { ...sampleSettings(), ...data.samples };
+  const units = [...unitMaster, ...(data.samples.units || [])];
+  const unitCodes = name => units.filter(unit => name?.split(" & ").includes(unit.name)).map(unit => unit.code);
+  for (const { audit } of data.auditUnits) audit.draft.unitCodes ??= unitCodes(audit.draft.unit);
+  for (const row of data.externalAudits) row.unitCodes ??= unitCodes(row.unit);
   data.samples.certificates ||= [
     { actor: "internal", standard: "ISO 9001", number: "DUMMY-9001-001", area: "Sistem Manajemen", issuer: "Lembaga Pelatihan Contoh", issue: "2025-11-01", expiry: "2027-01-05" },
     { actor: "internal", standard: "ISO 14001", number: "DUMMY-14001-002", area: "Lingkungan", issuer: "Lembaga Pelatihan Contoh", issue: "2024-02-01", expiry: "2028-12-31" },
@@ -103,10 +110,17 @@ function externalMeta() {
 }
 
 function canReadAuditUnit(row) {
+  if (!previewScopeAllows(row.id)) return false;
   if (role === "planner") return true;
   if (row.audit.phase === "planning") return false;
-  if (["internal", "auditor"].includes(role)) return row.audit.draft.team.split(",").some(name => name.trim() === accounts[role].name);
-  return ["auditee", "smt", "reviewerUnit", "corporate"].includes(role);
+  if (["internal", "auditor"].includes(role)) {
+    const draft = row.audit.draft;
+    const id = activeIdentity || role;
+    if (draft.leadId) return role === "internal" ? draft.leadId === id : draft.teamIds.includes(id) && draft.leadId !== id;
+    return auditTeamMemberIds(draft).includes(id);
+  }
+  if (directoryPerson()) return true;
+  return role === "corporate" || Boolean(accounts[role]?.unitCodes?.some(code => row.audit.draft.unitCodes?.includes(code)));
 }
 
 function visibleAuditUnits() {
@@ -114,16 +128,29 @@ function visibleAuditUnits() {
 }
 
 function externalTeam(row = state.external) {
-  const preset = externalRoster[row.body];
+  const preset = rosterForCertificationBody(row.body);
   return row.leadActor ? [row.leadActor, ...(row.members || [])] : preset;
 }
 
 function isExternalActor(actor = role) {
-  return Object.values(externalRoster).some(team => team.includes(actor));
+  return accounts[actor]?.group === "external";
 }
 
 function externalLead(row = state.external) {
   return externalTeam(row)[0];
+}
+
+function externalTeamFields(row) {
+  const roster = rosterForCertificationBody(row.body).map(actor => [actor, accounts[actor].name]);
+  return selectValues("lead", "Lead Auditor eksternal", roster, externalLead(row)) +
+    masterCheckboxes("members", "Anggota tim", roster, externalTeam(row).slice(1));
+}
+
+function readExternalTeam(row, data) {
+  const roster = rosterForCertificationBody(row.body);
+  const lead = data.get("lead");
+  if (!roster.includes(lead)) return null;
+  return { leadActor: lead, members: data.getAll("members").filter(actor => actor !== lead && roster.includes(actor)) };
 }
 
 function externalAccessAt(row) {
@@ -132,8 +159,13 @@ function externalAccessAt(row) {
 }
 
 function visibleExternalAudits() {
+  if (directoryPerson()) {
+    return state.externalAudits.filter(row => previewScopeAllows(row.id) &&
+      (role === "planner" || ["auditee", "reviewerUnit", "smt", "corporate"].includes(role) && row.status !== "draft") &&
+      previewExternalReadable(row));
+  }
   return state.externalAudits.filter(row => role === "planner" || isExternalActor() && externalAccessAt(row) ||
-    ["auditee", "reviewerUnit", "smt", "corporate"].includes(role) && row.status !== "draft");
+    row.status !== "draft" && (role === "corporate" || accounts[role]?.unitCodes?.some(code => row.unitCodes?.includes(code))));
 }
 
 function openAuditUnit(id, route, finding) {
@@ -151,8 +183,10 @@ function openExternalUnit(id) {
 }
 
 function programAndUnitsView() {
-  const groups = state.programs.map(program => {
-    const rows = visibleAuditUnits().filter(row => row.programId === program.id);
+  const assigned = visibleAuditUnits();
+  const programs = directoryPerson() ? state.programs.filter(program => assigned.some(row => row.programId === program.id)) : state.programs;
+  const groups = programs.map(program => {
+    const rows = assigned.filter(row => row.programId === program.id);
     if (!rows.length && role !== "planner") return "";
     const cards = rows.map(({ id, audit }) =>
       '<article class="dash-item"><div><h3>' + escapeHTML(audit.draft.unit) + '</h3><p class="meta">' +
@@ -186,7 +220,7 @@ function scheduleFields(draft) {
     optionalInput("end", "Tanggal selesai", draft.end || draft.date, "date") + '</div>' +
     '<label class="check-option"><input name="tentative" type="checkbox" value="yes"' + (draft.tentative ? " checked" : "") + '> Tentatif / To Be Announced</label>' +
     selectValues("week", "Minggu jika tentatif", Array.from({ length: 52 }, (_, i) => [String(i + 1), "W" + (i + 1)]), String(draft.week || 1)) +
-    selectValues("cycle", "Siklus (opsional)", [["", "Tidak ditentukan"], ...auditCycles], draft.cycle || "") +
+    selectValues("cycle", "Siklus (opsional)", [["", "Tidak ditentukan"], ...auditCycleOptions()], draft.cycle || "") +
     selectValues("details", "Keterangan (opsional)", [["", "Tidak ada"], ...auditDetails], draft.details || "");
 }
 
@@ -203,11 +237,13 @@ function readSchedule(data) {
 }
 
 function editProgram(program) {
-  const draft = program || { ...exampleProgram, title: "", objectives: "", scope: "" };
+  const draft = program || { ...exampleProgram, title: "", objectives: "", scope: "", documents: "", facilities: "", distribution: "" };
+  const details = Object.entries(planDetails).map(([key, label]) => field(key, label,
+    `<textarea id="${key}" name="${key}" maxlength="300">${escapeHTML(draft[key] || "")}</textarea>`)).join("");
   return openDialog(program ? "Atur Program Audit" : "Buat Program Audit", "Program internal dapat memuat beberapa Audit Unit.",
     textField("title", "Nama program", draft.title) + textField("start", "Awal periode", draft.start, "date") +
     textField("end", "Akhir periode", draft.end, "date") + textarea("objectives", "Sasaran", draft.objectives) +
-    textarea("scope", "Lingkup", draft.scope), "Simpan program", data => {
+    textarea("scope", "Lingkup", draft.scope) + details, "Simpan program", data => {
     const record = Object.fromEntries([...data].map(([key, value]) => [key, value.trim()]));
     if (!record.title || !record.scope || !record.objectives || record.start > record.end) return dialogError("Lengkapi nama, periode, sasaran, dan lingkup.");
     if (program) Object.assign(program, record);
@@ -241,6 +277,8 @@ function programMissing(row, program) {
   if (!saved) missing.push("Audit Plan");
   if (!draft.scheme.length) missing.push("standar");
   if (!draft.lead || !draft.team.split(",").some(name => name.trim() === draft.lead)) missing.push("Lead Auditor");
+  if (draft.leadId && (!auditTeamCandidates("internal", row).some(([id]) => id === draft.leadId) ||
+      auditTeamMemberIds(draft).some(id => id !== draft.leadId && !auditTeamCandidates("auditor", row).some(([key]) => key === id)))) missing.push("penugasan akun tim untuk cakupan Audit Unit");
   if (!draft.tentative && !draft.date) missing.push("tanggal atau penanda tentatif");
   if (draft.date && (draft.date < program.start || (draft.end || draft.date) > program.end)) missing.push("jadwal dalam periode program");
   if (!program.letter || !program.noticeLetter) missing.push("surat pemberitahuan dan surat tugas");
@@ -290,9 +328,16 @@ function agendaRows() {
 }
 const agendaHeaders = ["Minggu", "Unit", "Standar", "Jenis Audit", "Lembaga", "Siklus", "Tanggal Mulai", "Tanggal Selesai", "Tentatif", "Keterangan", "Audit Unit ID", "Status"];
 
+function agendaRowsForAccount() {
+  if (!directoryPerson() && ["planner", "corporate"].includes(role)) return agendaRows();
+  const ids = new Set([...visibleAuditUnits(), ...visibleExternalAudits()].map(audit => audit.id));
+  return agendaRows().filter(row => ids.has(row[10]));
+}
+
 function filteredAgenda() {
   const { unit, type, scheme } = state.samples.agendaFilter || {};
-  return agendaRows().filter(row => (!unit || row[1] === unit) && (!type || row[3] === type) && (!scheme || row[2] === scheme));
+  return agendaRowsForAccount().filter(row =>
+    (!unit || row[1] === unit) && (!type || row[3] === type) && (!scheme || row[2] === scheme));
 }
 
 function annualAgendaView() {
@@ -427,7 +472,10 @@ function auditLogBefore() {
     units: state.auditUnits,
     external: state.externalAudits,
     agenda: state.agendaImports,
-    settings: { email: state.samples.emailEnabled, access: state.samples.externalAccess, bank: state.samples.questionAdditions,
+    settings: { directory: state.directory, email: state.samples.emailEnabled, access: state.samples.externalAccess, bank: state.samples.questionAdditions,
+      discussionDays: state.samples.discussionDays, units: state.samples.units, clauses: state.samples.clauses,
+      auditorProfiles: state.samples.auditorProfiles, agendaPatterns: state.samples.agendaPatterns, documentTemplates: state.samples.documentTemplates,
+      organizations: state.samples.organizations, auditCycles: state.samples.auditCycles,
       standards: state.samples.extraStandards, areas: state.samples.extraAreas, equivalence: state.samples.equivalence,
       certificates: state.samples.certificates, reminders: state.samples.certDays }
   };
@@ -439,7 +487,7 @@ function recordAuditChanges(message) {
   if (!storedAuditSnapshot || !role) { storedAuditSnapshot = next; return; }
   const logs = [];
   const at = new Date().toISOString();
-  const add = (path, before, after) => logs.push({ path, actor: accounts[role].name, role: roles[role], at, message: message || "Data diperbarui", before, after });
+  const add = (path, before, after) => logs.push({ path, actor: actingName(), role: currentPreviewRoleName(), at, message: message || "Data diperbarui", before, after });
   const compare = (before, after, path) => {
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     if (before && after && typeof before === "object" && typeof after === "object" && !Array.isArray(before) && !Array.isArray(after)) {
@@ -466,25 +514,35 @@ function auditLogPage() {
     ]) + '</details></article>').join("");
   return header("Audit Log", "Riwayat perubahan, persetujuan, dan unduhan", badge(simulation)) + panel("Aktivitas", rows || '<div class="panel-body">Belum ada aktivitas.</div>');
 }
+
+function recordPreviewDownload(filename) {
+  if (!role) return;
+  state.auditLog.unshift({ path: filename, actor: actingName(), role: currentPreviewRoleName(), at: new Date().toISOString(),
+    message: "Unduhan berkas audit", after: filename });
+  try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
+}
 function lkpkHeader(external, lkpk) {
   const row = external ? state.external : state.audit.draft;
   return { unit: row.unit, auditDate: lkpk.header?.auditDate || auditDateLabel(row),
     scope: lkpk.header?.scope || (external ? "Audit sertifikasi " + row.body : row.focus),
+    lead: external ? accounts[externalLead(row)].name : row.lead || "—",
+    team: external ? externalTeam(row).map(actor => accounts[actor].name).join(", ") : row.team,
     location: row.city || "Lokasi unit belum ditetapkan", standards: external ? row.standards : row.scheme };
 }
 
 function lkpkPrintData(external, lkpk) {
   const header = lkpkHeader(external, lkpk);
-  const groups = groupedLkpkFindings(caseFindings(external).filter(item => item.category !== "Dibatalkan")).map(([standard, items]) => ({
+  const standards = external ? state.external.standards : state.audit.draft.scheme;
+  const groups = groupedLkpkFindings(caseFindings(external).filter(item => item.category !== "Dibatalkan"), standards).map(([standard, items]) => ({
     standard, groups: [
       { title: "Tabel A - Ketidaksesuaian", rows: items.filter(item => item.category !== "Observasi") },
       { title: "Tabel B - Observasi", rows: items.filter(item => item.category === "Observasi") }
     ].map(group => ({ ...group, rows: group.rows.map(item => ({ ...structuredClone(item),
-      reviewer: accounts[external ? item.auditor || "external" : assignedAuditor(item)].name })) }))
+      reviewer: findingAuditorName(item, external) })) }))
   }));
-  return { ...header, groups, reference: auditIdentifier(external), version: lkpk.version,
-    team: external ? externalTeam().map(actor => accounts[actor].name).join(", ") : state.audit.draft.team, approvals: ["smt", ...lkpkRoute(external)].map(actor =>
-      [actor === "smt" ? "Setuju dan berkomitmen" : lkpkActionLabel(actor), lkpk.approvals[actor].name, roles[actor], localeAuditTime(lkpk.approvals[actor].at)]) };
+  return { ...header, groups, reference: auditIdentifier(external), version: lkpk.version, template: { ...masterDocumentTemplate("lkpk") },
+    approvals: ["smt", ...lkpkRoute(external)].map(actor =>
+      [actor === "smt" ? "Setuju dan berkomitmen" : lkpkActionLabel(actor), lkpk.approvals[actor].name, lkpk.approvals[actor].role || roles[actor], localeAuditTime(lkpk.approvals[actor].at)]) };
 }
 
 function makeLkpkPdf(sheet) {
@@ -496,7 +554,7 @@ function makeLkpkPdf(sheet) {
     lines = [];
     pages.push(lines);
     lines.push("0.12 0.25 0.32 rg 40 773 515 35 re f 1 1 1 rg");
-    textAt("LKPK | AUDIT IMS PLN INDONESIA POWER", 51, 786, "F2", 13);
+    textAt((sheet.template?.title || masterDocumentTitles.lkpk).slice(0, 68), 51, 786, "F2", 13);
     lines.push("0.11 0.17 0.20 rg");
     textAt(sheet.reference + "  |  Rev. 03  |  Versi " + sheet.version + "  |  SIMULASI", 40, 755, "F1", 9);
     y = 738;
@@ -519,8 +577,9 @@ function makeLkpkPdf(sheet) {
   }
   newPage();
   heading("IDENTITAS AUDIT UNIT");
+  if (sheet.template?.description) row("Keterangan", sheet.template.description);
   for (const [label, value] of [["Unit", sheet.unit], ["Tanggal audit", sheet.auditDate], ["Lingkup", sheet.scope],
-    ["Kriteria standar", sheet.standards.join(", ")], ["Tim auditor", sheet.team]]) row(label, value);
+    ["Kriteria standar", sheet.standards.join(", ")], ["Lead Auditor", sheet.lead], ["Tim auditor", sheet.team]]) row(label, value);
   y -= 13;
   for (const entry of sheet.groups) {
     heading(entry.standard);
@@ -594,23 +653,23 @@ function masterCheckboxes(name, label, values, current) {
 
 function auditTeamWarning(draft, row) {
   const warnings = [];
-  const assigned = ["internal", "auditor"].filter(actor => draft.team.split(",").some(name => name.trim() === accounts[actor].name));
+  const assigned = auditTeamMemberIds(draft);
   for (const actor of assigned) {
-    const name = accounts[actor].name;
+    const name = auditPersonName(actor);
+    const profile = auditorProfile(actor);
     const certs = state.samples.certificates.filter(cert => cert.actor === actor);
     for (const standard of draft.scheme) {
       const matching = certs.filter(cert => cert.standard === standard);
-      if (!matching.length) warnings.push(name + " · kompetensi " + standard + " belum tercatat.");
+      if (!profile.standards.includes(standard)) warnings.push(name + " · kompetensi " + standard + " belum tercatat.");
+      else if (!matching.length) warnings.push(name + " · sertifikat " + standard + " belum tercatat.");
       else if (matching.every(cert => cert.expiry < (draft.date || auditToday()))) warnings.push(name + " · sertifikat " + standard + " kedaluwarsa.");
     }
     const assignment = draft.areaAssignments || {};
-    const home = actor === "auditor" ? "PLT-A" : "HO";
-    const area = actor === "auditor" ? "Operasi" : "Sistem Manajemen";
-    if (draft.unitCodes?.includes(home) && assignment[area] === actor) warnings.push(name + " · ditugaskan pada bidang asal " + area + ".");
+    if (draft.unitCodes?.includes(profile.unit) && assignment[profile.area] === actor) warnings.push(name + " · ditugaskan pada bidang asal " + profile.area + ".");
     if (draft.date) {
       const clash = state.auditUnits.find(other => other.id !== row.id && !["cancelled", "postponed"].includes(other.audit.phase) &&
         other.audit.draft.date && other.audit.draft.date <= (draft.end || draft.date) && (other.audit.draft.end || other.audit.draft.date) >= draft.date &&
-        other.audit.draft.team.split(",").some(value => value.trim() === name));
+        auditTeamMemberIds(other.audit.draft).includes(actor));
       if (clash) warnings.push(name + " · jadwal beririsan dengan " + clash.id + ".");
     }
   }
@@ -619,8 +678,7 @@ function auditTeamWarning(draft, row) {
 
 function assignAreas() {
   const draft = state.audit.draft;
-  const options = ["internal", "auditor"].filter(actor => draft.team.split(",").some(name => name.trim() === accounts[actor].name))
-    .map(actor => [actor, accounts[actor].name]);
+  const options = auditTeamMemberIds(draft).map(actor => [actor, auditPersonName(actor)]).filter(([, name]) => name);
   const areas = draft.areas || [];
   return openDialog("Penugasan per Area/Fungsi", currentAuditMeta(), areas.map((area, i) =>
     selectValues("area-" + i, escapeHTML(area), [["", "Belum ditugaskan"], ...options], draft.areaAssignments?.[area] || "")).join(""), "Simpan penugasan", data => {
@@ -685,19 +743,19 @@ function changeAuditSchedule(action) {
 }
 
 function addExternalAudit() {
-  const orgs = certBodies.map(name => [name, name]);
+  const orgs = certificationBodyOptions().map(name => [name, name]);
   const day = auditToday();
   return openDialog("Buat Audit Unit eksternal", "Audit eksternal dapat berdiri sendiri atau dikelompokkan per lembaga.",
-    selectValues("unit", "Unit", unitMaster.map(unit => [unit.code, unit.name]), "PLT-A") + selectValues("body", "Lembaga sertifikasi", orgs, certBodies[0]) +
+    selectValues("unit", "Unit", auditUnitCatalog().map(unit => [unit.code, unit.name]), "PLT-A") + selectValues("body", "Lembaga sertifikasi", orgs, certBodies[0]) +
     masterCheckboxes("standard", "Standar audit", extraStandards(), ["ISO 9001"]) + scheduleFields({ date: day, end: day }) +
     '<label class="check-option"><input name="group" type="checkbox" value="yes"> Kelompokkan per lembaga</label>', "Simpan draf", data => {
     const schedule = readSchedule(data);
     const standards = data.getAll("standard");
     if (!schedule || !standards.length) return schedule ? dialogError("Pilih minimal satu standar.") : false;
-    const unit = unitMaster.find(row => row.code === data.get("unit"));
+    const unit = auditUnitCatalog().find(row => row.code === data.get("unit"));
     const id = "EXT-2026-" + String(12 + state.externalAudits.length).padStart(3, "0");
     const body = data.get("body");
-    state.externalAudits.push({ ...createExternalScenario(), ...schedule, id, unit: unit.name, city: unit.city, standards, body,
+    state.externalAudits.push({ ...createExternalScenario(), ...schedule, id, unit: unit.name, unitCodes: [unit.code], city: unit.city, standards, body,
       group: data.has("group"), access: true, configured: true });
     state.activeExternal = id;
     screen = "external-detail";
@@ -719,7 +777,7 @@ function certificateNotices() {
 }
 
 function addCertificate() {
-  const form = selectValues("actor", "Auditor", ["internal", "auditor"].map(actor => [actor, accounts[actor].name]), "auditor") +
+  const form = selectValues("actor", "Auditor", [...new Map([...auditTeamCandidates("internal"), ...auditTeamCandidates("auditor")])], "auditor") +
     selectValues("standard", "Standar", extraStandards(), "ISO 9001") +
     textField("number", "Nomor sertifikat") + textField("issuer", "Lembaga penerbit") +
     textField("issue", "Tanggal terbit", auditToday(), "date") + textField("expiry", "Tanggal kedaluwarsa", "", "date") +
@@ -737,13 +795,15 @@ function addCertificate() {
 }
 
 function adminControls() {
-  const certs = state.samples.certificates.map((cert, i) => '<article class="dash-item"><div><h3>' + escapeHTML(accounts[cert.actor].name + " · " + cert.standard) +
+  const certs = state.samples.certificates.map((cert, i) => '<article class="dash-item"><div><h3>' + escapeHTML(auditPersonName(cert.actor) + " · " + cert.standard) +
     '</h3><p class="meta">' + escapeHTML(cert.number + " · " + cert.issuer + " · " + cert.expiry) + '</p></div>' +
     (cert.file ? actionLink("Unduh", "ops-cert-download", i, "small") : "") + '</article>').join("");
   return panel("Sertifikasi auditor", certs + '<div class="panel-body actions">' +
     button("Tambah sertifikat", "ops-add-cert", "small") + button("Atur pengingat sertifikat", "ops-cert-days", "small") + '</div>') +
     panel("Notifikasi email", '<div class="panel-body">' + facts([["Konfigurasi", state.samples.emailEnabled ? "Aktif (simulasi)" : "Nonaktif"], ["Isi", "Tautan ke LKPK"]], "inline") +
-      button(state.samples.emailEnabled ? "Nonaktifkan email" : "Aktifkan email contoh", "ops-email", "small") + '</div>');
+      button(state.samples.emailEnabled ? "Nonaktifkan email" : "Aktifkan email contoh", "ops-email", "small") + '</div>') +
+    panel("Waktu respons sanggahan", '<div class="panel-body">' + facts([["Batas respons", (state.samples.discussionDays ?? 3) + " hari kerja"]], "inline") +
+      button("Atur batas respons", "ops-discussion-days", "small") + '</div>');
 }
 
 function opsAction(action, id) {
@@ -753,7 +813,8 @@ function opsAction(action, id) {
   if (action === "ops-cert-download" && role === "admin") return downloadAuditEvidence(state.samples.certificates[Number(id)]?.file);
   if (action === "ops-report-filter" && canOpen("audit-report")) {
     const { program, from, through } = state.samples.reportFilter || {};
-    const programs = [["", "Semua program"], ...state.programs.map(row => [row.id, row.title])];
+    const programsForAccount = directoryPerson() ? [programFor()] : state.programs;
+    const programs = [["", "Semua program"], ...programsForAccount.map(row => [row.id, row.title])];
     return openDialog("Filter laporan", "Gunakan program untuk audit internal atau periode pelaksanaan untuk audit eksternal.",
       (id === "external" ? "" : selectValues("program", "Program internal", programs, program || "")) +
       optionalInput("from", "Periode mulai", from, "date") + optionalInput("through", "Periode sampai", through, "date"), "Terapkan filter", data => {
@@ -771,10 +832,13 @@ function opsAction(action, id) {
     return downloadSamplePDF(name + ".pdf", "Daftar Temuan IMS", rows.map(row => row.join(" | ")));
   }
   if (["ops-summary-xlsx", "ops-summary-pdf"].includes(action) && ["planner", "corporate", "smt", "reviewerUnit", "auditor", "internal"].includes(role)) {
-    const name = id === "external" ? "Rekap-Audit-Eksternal" : "Rekap-Audit";
-    const rows = summaryRows(id === "external");
-    if (action.endsWith("xlsx")) return downloadXlsx(name, [summaryHeaders, ...rows]);
-    return downloadSamplePDF(name + ".pdf", name.replaceAll("-", " "), [summaryHeaders.join(" | "), ...rows.map(row => row.join(" | "))]);
+    const external = id === "external";
+    const dashboard = id === "dashboard";
+    const name = external ? "Rekap-Audit-Eksternal" : dashboard ? "Ringkasan-Dasbor-Audit" : "Laporan-Konsolidasi-Audit";
+    const major = reportFindings(external).filter(row => row[3] === "NC Major");
+    const rows = [summaryHeaders, ...summaryRows(external), [], ["Daftar NC Major"], findingsHeaders, ...major];
+    if (action.endsWith("xlsx")) return downloadXlsx(name, rows);
+    return downloadSamplePDF(name + ".pdf", name.replaceAll("-", " "), rows.map(row => row.join(" | ")));
   }
   if (action.startsWith("ops-agenda-") && ["planner", "corporate", "smt", "reviewerUnit", "auditor", "internal"].includes(role)) {
     if (action === "ops-agenda-xlsx") return downloadXlsx("Agenda-52-Weeks", [agendaHeaders, ...filteredAgenda()]);
@@ -791,12 +855,14 @@ function opsAction(action, id) {
     if (action === "ops-equivalence") {
       const values = extraStandards().flatMap(scheme => [...new Set(bankQuestions(scheme).map(q => q[0]))].map(clause =>
         [scheme + "|" + clause, scheme + " · " + clause]));
-      return openDialog("Petakan klausul setara", "Pilih dua klausul dari standar berbeda.",
-        selectValues("first", "Klausul pertama", values, values[0][0]) + selectValues("second", "Klausul kedua", values, "") +
+      return openDialog("Petakan klausul setara", "Pilih sedikitnya dua klausul dari standar berbeda.",
+        masterCheckboxes("reference", "Klausul yang dikelompokkan", values, []) +
         selectValues("area", "Area/Fungsi", auditAreas(), "Operasi") + textarea("prompt", "Pertanyaan pemeriksaan gabungan"), "Simpan pemetaan", data => {
-          const sources = [data.get("first"), data.get("second")].map(value => value.split("|"));
+          const sources = data.getAll("reference").map(value => value.split("|"));
           const prompt = data.get("prompt").trim();
-          if (!prompt || sources[0][0] === sources[1][0]) return dialogError("Pilih standar berbeda dan isi pertanyaan pemeriksaan.");
+          if (!prompt || sources.length < 2 || new Set(sources.map(([standard]) => standard)).size !== sources.length) {
+            return dialogError("Pilih dua atau lebih klausul dari standar berbeda dan isi pertanyaan pemeriksaan.");
+          }
           const exists = [sampleEquivalence, ...(state.samples.equivalence || [])].some(group =>
             group.sources.some(([scheme, clause]) => sources.some(([s, c]) => s === scheme && c === clause)));
           if (exists) return dialogError("Salah satu klausul sudah dipetakan dalam kelompok lain.");
@@ -822,6 +888,16 @@ function opsAction(action, id) {
   if (action === "ops-email") {
     state.samples.emailEnabled = !state.samples.emailEnabled;
     return commit("Pengaturan notifikasi email diperbarui.");
+  }
+  if (action === "ops-discussion-days") {
+    return openDialog("Atur batas respons sanggahan", "Batas ini menampilkan indikator pada diskusi temuan.",
+      field("days", "Hari kerja", '<input id="days" name="days" type="number" min="1" max="365" required value="' + (state.samples.discussionDays ?? 3) + '">'),
+      "Simpan", data => {
+        const days = Number(data.get("days"));
+        if (!Number.isInteger(days) || days < 1 || days > 365) return dialogError("Masukkan bilangan bulat antara 1 dan 365.");
+        state.samples.discussionDays = days;
+        commit("Batas respons disimpan.");
+      });
   }
   if (["ops-add-standard", "ops-add-area"].includes(action)) {
     const area = action === "ops-add-area";

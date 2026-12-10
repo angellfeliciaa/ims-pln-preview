@@ -7,8 +7,11 @@ function createLkpk() {
 }
 
 function auditNotice(recipients, title, detail) {
+  const lkpk = /LKPK|sanggahan|komentar baru pada temuan/i.test(title);
   const email = Boolean(state.samples.emailEnabled && /LKPK siap ditinjau|Persetujuan LKPK menunggu|LKPK terbit/.test(title));
-  state.samples.notices.unshift({ recipients, title, detail, at: new Date().toISOString(), email });
+  const explicitId = detail.match(/\b(?:AUD|EXT)-\d{4}-\d+\b/)?.[0];
+  const audit = explicitId || (title.includes("Sertifikat") ? "" : auditIdentifier(screen === "external-detail"));
+  state.samples.notices.unshift({ recipients, title, detail, audit, at: new Date().toISOString(), email, lkpk });
 }
 
 function localeAuditTime(value) {
@@ -38,6 +41,32 @@ function caseFindings(external) {
   return external ? state.external.findings : state.findings;
 }
 
+function findingAuditorName(item, external) {
+  return item.auditorName || accounts[external ? item.auditor || "external" : assignedAuditor(item)]?.name || "Auditor";
+}
+
+function findingAttachments(finding) {
+  return finding.evidenceFiles || (finding.evidenceFile ? [finding.evidenceFile] : []);
+}
+
+function lateFindingDiscussion(finding) {
+  const comments = finding.comments || [];
+  let firstUnanswered = "";
+  for (const comment of comments) {
+    if (["auditee", "smt"].includes(comment.actor)) firstUnanswered ||= comment.at;
+    else if (comment.actor) firstUnanswered = "";
+  }
+  if (!firstUnanswered) return false;
+  const sent = new Date(firstUnanswered);
+  const days = state.samples.discussionDays ?? 3;
+  for (let count = 0; count < days;) {
+    sent.setUTCDate(sent.getUTCDate() + 1);
+    if (![0, 6].includes(sent.getUTCDay())) count++;
+  }
+  const check = state.samples.deadlineAsOf || auditToday();
+  return check > sent.toISOString().slice(0, 10);
+}
+
 function lkpkOpenForFinding(lkpk, id) {
   return ["draft", "shared"].includes(lkpk.stage) || lkpk.stage === "revision" && lkpk.revision.id === id;
 }
@@ -54,8 +83,8 @@ function lkpkMissing(external) {
   return fields;
 }
 
-function groupedLkpkFindings(findings) {
-  const groups = new Map();
+function groupedLkpkFindings(findings, plannedStandards = []) {
+  const groups = new Map(plannedStandards.map(standard => [standard, []]));
   for (const finding of findings) {
     const scheme = finding.iso.split(" · ")[0];
     if (!groups.has(scheme)) groups.set(scheme, []);
@@ -74,7 +103,8 @@ function lkpkView(external) {
   const pending = lkpk.stage === "approval" ? route.find(actor => !lkpk.approvals[actor]) : "";
   const missing = lkpkMissing(external);
   const visible = findings.filter(f => f.category !== "Dibatalkan" || author && lkpkOpenForFinding(lkpk, f.id));
-  const groups = groupedLkpkFindings(visible);
+  const standards = external ? state.external.standards : state.audit.draft.scheme;
+  const groups = groupedLkpkFindings(visible, standards);
   const headerValues = lkpkHeader(external, lkpk);
   const status = { draft: "Draf", shared: "Menunggu persetujuan SMT Unit", approval: "Menunggu " + (roles[pending] || "persetujuan"), revision: "Perlu Revisi", final: "LKPK terbit" }[lkpk.stage];
   const blocks = groups.map(([scheme, items]) => {
@@ -83,7 +113,7 @@ function lkpkView(external) {
       const data = finding.lkpk || {};
       const number = auditIdentifier(external) + "-" + finding.id;
       const editable = lkpkOpenForFinding(lkpk, finding.id);
-      const metadata = [["Klausul", finding.iso.split(" · ")[1] || "—"], ["Auditor", accounts[external ? finding.auditor || "external" : assignedAuditor(finding)].name],
+      const metadata = [["Klausul", finding.iso.split(" · ")[1] || "—"], ["Auditor", findingAuditorName(finding, external)],
         ["PIC", finding.pic], ["Tenggat", finding.due || "—"], ["Bukti temuan", finding.evidence || "—"]];
       const columns = isObs ? [["(8) Rencana tindakan perbaikan", data.action]] :
         [["(9) Penyebab", data.cause], ["(10) Koreksi dan bukti", [data.correction, data.correctionEvidence].filter(Boolean).join(" · ")],
@@ -94,26 +124,29 @@ function lkpkView(external) {
       const changes = (finding.changes || []).map(change => `<li><strong>${escapeHTML(change.by)} · ${localeAuditTime(change.at)}</strong><span>${escapeHTML(change.before)} → ${escapeHTML(change.after)} · ${escapeHTML(change.reason)}</span></li>`).join("");
       return `<article class="panel-body" data-finding="${finding.id}" tabindex="-1"><div class="task-caption">${categoryBadge(finding.category)}<strong>${number}</strong></div>
         <h3>${escapeHTML(finding.title)}</h3>${facts([...metadata, ...columns].map(([key, value]) => [key, escapeHTML(value || "—")]), "inline")}
-        <div class="actions section-gap">${finding.evidenceFile ? action("Unduh bukti temuan", "evidence", finding.id) : ""}
+        <div class="actions section-gap">${findingAttachments(finding).map((file, index) => action("Unduh " + escapeHTML(file.name), "evidence", finding.id + ":" + index)).join("")}
         ${data.correctionFile ? action("Unduh bukti koreksi", "correction-file", finding.id) : ""}
         ${data.actionFile ? action("Unduh bukti tindakan korektif", "action-file", finding.id) : ""}</div>
-        ${showThread && (comments || canComment) ? `<details class="section-gap"><summary>Diskusi temuan (${finding.comments?.length || 0})</summary><ul class="plain-list">${comments}</ul>${canComment ? action("Tambah komentar", "comment", finding.id) : ""}</details>` : ""}
+        ${showThread && (comments || canComment) ? `<details class="section-gap"><summary>Diskusi temuan (${finding.comments?.length || 0})</summary>
+          ${editable && lateFindingDiscussion(finding) ? badge("Sanggahan melewati batas respons", "warning") : ""}
+          <ul class="plain-list">${comments}</ul>${canComment ? action("Tambah komentar", "comment", finding.id) : ""}</details>` : ""}
         ${changes ? `<details class="section-gap"><summary>Riwayat perubahan</summary><ul class="plain-list">${changes}</ul></details>` : ""}
         <div class="actions section-gap">${editable && author ? action("Ubah temuan", "edit", finding.id) : ""}
-        ${editable && author && !external && lkpk.stage !== "revision" && state.audit.draft.scheme.length > 1 && finding.category !== "Dibatalkan" ? action("Salin ke standar lain", "copy", finding.id) : ""}
-        ${finding.sourceId ? '<span class="meta">Isu terkait ' + escapeHTML(auditIdentifier() + "-" + finding.sourceId) + '</span>' : ""}${editable && role === "auditee" && lkpk.stage !== "draft" && finding.category !== "Dibatalkan" ? action("Isi kolom Auditee", "inputs", finding.id) : ""}</div></article>`;
+        ${editable && author && lkpk.stage !== "revision" && standards.length > 1 && finding.category !== "Dibatalkan" ? action("Salin ke standar lain", "copy", finding.id) : ""}
+        ${finding.sourceId ? '<span class="meta">Isu terkait ' + escapeHTML(auditIdentifier(external) + "-" + finding.sourceId) + '</span>' : ""}${editable && canActAsPic(finding) && lkpk.stage !== "draft" && finding.category !== "Dibatalkan" ? action("Isi kolom Auditee", "inputs", finding.id) : ""}</div></article>`;
     };
     const categories = ["NC Major", "NC Minor", "Observasi"].map(category => `${category} ${items.filter(f => f.category === category).length}`).join(" · ");
     const nc = items.filter(f => f.category !== "Observasi");
     const obs = items.filter(f => f.category === "Observasi");
-    return panel(escapeHTML(scheme), `${nc.length ? '<div class="panel-head"><h3>Tabel A · Ketidaksesuaian</h3></div>' + nc.map(renderFinding).join("") : ""}${obs.length ? '<div class="panel-head"><h3>Tabel B · Observasi</h3></div>' + obs.map(renderFinding).join("") : ""}`, categories);
+    return panel(escapeHTML(scheme), `${nc.length ? '<div class="panel-head"><h3>Tabel A · Ketidaksesuaian</h3></div>' + nc.map(renderFinding).join("") : ""}${obs.length ? '<div class="panel-head"><h3>Tabel B · Observasi</h3></div>' + obs.map(renderFinding).join("") : ""}${!items.length ? '<p class="panel-body">Belum ada temuan pada standar ini.</p>' : ""}`, categories);
   }).join("");
   const publishAction = role === (external ? externalLead() : "internal") && lkpk.stage === "draft" ? action("Sampaikan hasil ke unit", "share", "", "primary") : "";
   const canResend = lkpk.stage === "revision" && role === (external ? externalLead() : "internal");
   const agreement = lkpk.stage === "shared" && role === "smt" ? (missing.length
     ? '<button class="button primary" disabled>Setuju</button>' : action("Setuju", "agree", "", "primary")) : "";
-  const approval = pending === role ? action("Kembalikan untuk revisi", "reject", "") +
-    action(lkpkActionLabel(role), "approve", "", "primary") : "";
+  const canReopen = lkpk.stage === "approval" && role === route[0];
+  const approval = (pending === role || canReopen ? action("Kembalikan untuk revisi", "reject", "") : "") +
+    (pending === role ? action(lkpkActionLabel(role), "approve", "", "primary") : "");
   const authorApprovals = ["smt", ...route];
   const approvals = panel("Persetujuan LKPK", `<div class="panel-body">${facts(authorApprovals.map(actor => {
     const record = lkpk.approvals[actor];
@@ -123,7 +156,8 @@ function lkpkView(external) {
   return `<div class="stack">${note("LKPK · " + status, lkpk.stage === "revision" ? escapeHTML(`${lkpk.revision.id === "header" ? "Header" : "Temuan " + lkpk.revision.id} dibuka untuk revisi. ${lkpk.revision.reason}`) : `PB.13.3.4.2.FRM.1 Rev. 03 · Versi ${lkpk.version}`)}
     ${(lkpk.stage === "shared" || lkpk.stage === "revision") && missing.length ? note("Kolom wajib belum lengkap", `<ul>${missing.map(field => `<li>${escapeHTML(field)}</li>`).join("")}</ul>`, "warning") : ""}
     ${panel("Header LKPK", '<div class="panel-body">' + facts(Object.entries({
-      "Audit Unit": headerValues.unit, "Tanggal audit": headerValues.auditDate, "Lingkup": headerValues.scope, "Lokasi pengesahan": headerValues.location
+      "Audit Unit": headerValues.unit, "Tanggal audit": headerValues.auditDate, "Lingkup": headerValues.scope, "Kriteria standar": headerValues.standards.join(", "),
+      "Lead Auditor": headerValues.lead, "Tim auditor": headerValues.team, "Lokasi pengesahan": headerValues.location
     }).map(([label, value]) => [label, escapeHTML(value)]), "inline") +
     (canResend && lkpk.revision.id === "header" ? action("Ubah header", "header") : "") + '</div>')}
     ${blocks || note("Tidak ada temuan", "LKPK dapat diproses tanpa temuan.")}
@@ -145,7 +179,7 @@ function lkpkPdfEntries(external, lkpk) {
         const rows = findings.filter(f => (f.category === "Observasi") === obs);
         return [`${obs ? "Tabel B - Observasi" : "Tabel A - Ketidaksesuaian"} (${rows.length})`, ...rows.flatMap(f => {
           const data = f.lkpk;
-          return [`${f.id} | ${f.iso} | ${f.category} | ${f.title}`, `Auditor: ${accounts[external ? f.auditor || "external" : assignedAuditor(f)].name} | PIC: ${f.pic} | Tenggat: ${f.due || "-"}`,
+          return [`${f.id} | ${f.iso} | ${f.category} | ${f.title}`, `Auditor: ${findingAuditorName(f, external)} | PIC: ${f.pic} | Tenggat: ${f.due || "-"}`,
             ...(obs ? [`(8) Rencana tindakan perbaikan: ${data.action}`] : [`(9) Penyebab: ${data.cause}`, `(10) Koreksi: ${data.correction} | Bukti: ${data.correctionEvidence || "-"}`,
               `(11) Tindakan korektif: ${data.action} | Bukti: ${data.evidence || "-"}`, `(12) Catatan tindakan perbaikan: ${data.auditorNote}`]), `Bukti temuan: ${f.evidence || "-"}`, ""];
         })];
@@ -157,7 +191,7 @@ function lkpkPdfEntries(external, lkpk) {
 }
 
 function lkpkApproval(external, lkpk) {
-  lkpk.approvals[role] = { name: accounts[role].name, at: new Date().toISOString() };
+  lkpk.approvals[role] = { name: actingName(), role: currentPreviewRoleName(), at: new Date().toISOString() };
   const next = lkpkRoute(external).find(actor => !lkpk.approvals[actor]);
   const reference = auditIdentifier(external);
   if (next) {
@@ -185,13 +219,14 @@ function lkpkWorkflowAction(action, id) {
   if (external && !["closing", "final"].includes(state.external.status)) return;
   const lkpk = auditLkpk(external);
   const active = caseFindings(external);
-  const finding = active.find(item => item.id === id.slice(3));
+  const [findingId, attachment] = id.slice(3).split(":");
+  const finding = active.find(item => item.id === findingId);
   const author = external ? isExternalActor() : ["internal", "auditor"].includes(role);
   const lead = role === (external ? externalLead() : "internal");
   const title = external ? "LKPK audit eksternal" : "LKPK audit internal";
   const recipients = external ? [...externalTeam(), "auditee", "smt", "reviewerUnit"] : ["internal", "auditor", "auditee", "smt", "reviewerUnit"];
   if (action === "lkpk-download" && lkpk.stage === "final") {
-    lkpk.downloads.push({ name: accounts[role].name, at: new Date().toISOString() });
+    lkpk.downloads.push({ name: actingName(), at: new Date().toISOString() });
     const name = "LKPK-" + auditIdentifier(external) + "-v" + lkpk.version + ".pdf";
     if (lkpk.finalSheet) downloadPreviewBlob(name, makeLkpkPdf(lkpk.finalSheet));
     else downloadSamplePDF(name, title, lkpk.finalEntries);
@@ -206,15 +241,17 @@ function lkpkWorkflowAction(action, id) {
     return openDialog("Setujui hasil LKPK", "LKPK akan dikunci dan diteruskan ke Lead Auditor.", '<label class="check-option"><input type="checkbox" required> Unit berkomitmen menindaklanjuti hasil audit.</label>', "Setuju", () => lkpkApproval(external, lkpk));
   }
   const route = lkpkRoute(external);
-  if (lkpk.stage === "approval" && route.find(actor => !lkpk.approvals[actor]) === role) {
-    if (action === "lkpk-approve") return openDialog(lkpkActionLabel(role) + " LKPK", title, "", "Konfirmasi", () => lkpkApproval(external, lkpk));
+  const isPending = route.find(actor => !lkpk.approvals[actor]) === role;
+  if (lkpk.stage === "approval" && (isPending || lead)) {
+    if (action === "lkpk-approve" && isPending) return openDialog(lkpkActionLabel(role) + " LKPK", title, "", "Konfirmasi", () => lkpkApproval(external, lkpk));
     if (action === "lkpk-reject") {
       const options = '<option value="header">Header LKPK</option>' + active.filter(item => item.category !== "Dibatalkan").map(item => `<option value="${item.id}">${escapeHTML(item.id + " · " + item.title)}</option>`).join("");
       return openDialog("Kembalikan LKPK untuk revisi", "Hanya bagian yang dipilih akan dibuka.", field("finding", "Bagian atau temuan", `<select id="finding" name="finding" required>${options}</select>`) + textarea("reason", "Alasan"), "Kirim revisi", data => {
         const reason = data.get("reason").trim();
         if (!reason || !data.get("finding")) return dialogError("Pilih temuan dan isi alasan.");
-        const revision = { id: data.get("finding"), reason, by: accounts[role].name, actor: role, version: lkpk.version };
+        const revision = { id: data.get("finding"), reason, by: actingName(), actor: role, version: lkpk.version };
         lkpk.revisions.push({ ...revision, snapshot: structuredClone(active), header: structuredClone(lkpk.header || {}), approvals: structuredClone(lkpk.approvals) });
+        for (const actor of route.slice(route.indexOf(role))) delete lkpk.approvals[actor];
         lkpk.revision = revision;
         lkpk.stage = "revision";
         if (!external) state.audit.phase = "revision";
@@ -244,14 +281,14 @@ function lkpkWorkflowAction(action, id) {
       });
   }
   if (!finding) return;
-  if (action === "lkpk-evidence") return downloadAuditEvidence(finding.evidenceFile);
+  if (action === "lkpk-evidence") return downloadAuditEvidence(findingAttachments(finding)[Number(attachment ?? 0)]);
   if (action === "lkpk-correction-file") return downloadAuditEvidence(finding.lkpk?.correctionFile);
   if (action === "lkpk-action-file") return downloadAuditEvidence(finding.lkpk?.actionFile);
   if (!lkpkOpenForFinding(lkpk, finding.id)) return;
   if (action === "lkpk-edit" && author) return findingEditor(external, finding);
-  if (action === "lkpk-copy" && author && !external && lkpk.stage !== "revision" && finding.category !== "Dibatalkan") {
+  if (action === "lkpk-copy" && author && lkpk.stage !== "revision" && finding.category !== "Dibatalkan") {
     const original = finding.iso.split(" · ")[0];
-    const alternatives = state.audit.draft.scheme.filter(scheme => scheme !== original);
+    const alternatives = (external ? state.external.standards : state.audit.draft.scheme).filter(scheme => scheme !== original);
     if (!alternatives.length) return;
     return openDialog("Salin ke standar lain", escapeHTML(finding.title), selectValues("standard", "Standar tujuan", alternatives, alternatives[0]) +
       textField("clause", "Klausul standar tujuan"), "Buat salinan", data => {
@@ -263,13 +300,13 @@ function lkpkWorkflowAction(action, id) {
         if (exists) return dialogError("Isu ini sudah dicatat pada standar tujuan.");
         const next = String(Math.max(0, ...active.map(item => Number(item.id))) + 1).padStart(3, "0");
         active.push({ id: next, sourceId: root, iso: standard + " · " + clause, title: finding.title, category: finding.category,
-          auditor: role, pic: finding.pic, due: finding.due, dueDate: finding.dueDate, evidence: finding.evidence, evidenceFile: finding.evidenceFile,
+          auditor: role, auditorUserId: activeIdentity || role, auditorName: actingName(), pic: finding.pic, picUserId: finding.picUserId, due: finding.due, dueDate: finding.dueDate, evidence: finding.evidence, evidenceFiles: [...findingAttachments(finding)],
           lkpk: { auditorNote: finding.lkpk?.auditorNote || "" } });
         commit("Salinan temuan ditautkan ke isu asal.");
       });
   }
   if (lkpk.stage === "draft" || finding.category === "Dibatalkan") return;
-  if (action === "lkpk-inputs" && role === "auditee") {
+  if (action === "lkpk-inputs" && canActAsPic(finding)) {
     const values = finding.lkpk || {};
     const obs = finding.category === "Observasi";
     const optional = (key, label, previous) => field(key, label, `<input type="file" id="${key}" name="${key}" accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx">`,
@@ -302,11 +339,15 @@ function lkpkWorkflowAction(action, id) {
     return openDialog("Tambah komentar temuan", "Komentar tersimpan pada riwayat temuan.", textarea("comment", "Komentar atau sanggahan"), "Kirim komentar", data => {
       const message = data.get("comment").trim();
       if (!message) return dialogError("Isi komentar sebelum mengirim.");
-      (finding.comments ??= []).push({ text: message, by: accounts[role].name, at: new Date().toISOString() });
+      (finding.comments ??= []).push({ text: message, by: actingName(), actor: role, at: new Date().toISOString() });
       auditNotice(recipients.filter(actor => actor !== role), "Komentar baru pada temuan " + finding.id, title);
       commit("Komentar ditambahkan.");
     });
   }
+}
+
+function canActAsPic(finding) {
+  return role === "auditee" && (finding.picUserId || "auditee") === (activeIdentity || role);
 }
 
 function findingEditor(external, finding, source = {}) {
@@ -314,8 +355,19 @@ function findingEditor(external, finding, source = {}) {
   const [scheme, clause] = finding?.iso.split(" · ") || [source.scheme || schemesForAudit[0], source.clause || ""];
   const select = field("scheme", "Standar", `<select id="scheme" name="scheme">${[...new Set([...schemesForAudit, scheme])].map(option => `<option${option === scheme ? " selected" : ""}>${escapeHTML(option)}</option>`).join("")}</select>`);
   const text = (key, label, value) => field(key, label, `<input id="${key}" name="${key}" value="${escapeHTML(value || "")}" maxlength="120">`);
-  const pickPic = field("pic", "PIC Auditee", `<select id="pic" name="pic">${[...new Set([accounts.auditee.name, finding?.pic].filter(Boolean))].map(name => `<option${name === finding?.pic ? " selected" : ""}>${escapeHTML(name)}</option>`).join("")}</select>`);
-  const files = field("findingEvidence", "Bukti temuan", '<input id="findingEvidence" name="findingEvidence" type="file" accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx">', "Opsional · maksimum 8 MB");
+  const unit = external ? state.external : activeUnitRecord();
+  const unitCodes = external ? unit.unitCodes : unit.audit.draft.unitCodes;
+  const seededPics = accounts.auditee.unitCodes.some(code => unitCodes?.includes(code)) ? [["auditee", accounts.auditee.name]] : [];
+  const availablePics = [...seededPics, ...Object.entries(previewDirectory().people).filter(([, person]) => person.active &&
+    person.grants.some(grant => {
+      const profile = resolvePreviewGrant(grant);
+      return profile?.actor === "auditee" && previewGrantMatches(grant, unit) && (!profile.permissions || profile.permissions.lkpk?.includes("RW"));
+    }))
+    .map(([id, person]) => [id, person.name])];
+  const priorPic = finding?.picUserId || (finding ? "auditee" : availablePics[0]?.[0]);
+  if (finding && !availablePics.some(([id]) => id === priorPic)) availablePics.push([priorPic, finding.pic || accounts.auditee.name]);
+  const pickPic = selectValues("pic", "PIC Auditee", availablePics.length ? availablePics : [["", "Belum ada PIC terdaftar untuk cakupan ini"]], priorPic);
+  const files = field("findingEvidence", "Bukti temuan", '<input id="findingEvidence" name="findingEvidence" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx">', "Opsional · maksimum 8 MB per berkas");
   const noteField = field("auditorNote", "(12) Catatan tindakan perbaikan", `<textarea id="auditorNote" name="auditorNote" maxlength="1500">${escapeHTML(finding?.lkpk?.auditorNote || "")}</textarea>`, "Wajib untuk NC sebelum LKPK disetujui.");
   const category = finding?.category || source.category || "NC Minor";
   const start = (external ? state.external.date : state.audit.draft.date) || auditToday();
@@ -330,15 +382,26 @@ function findingEditor(external, finding, source = {}) {
     if (!title || !data.get("clause").trim()) return dialogError("Lengkapi klausul dan uraian temuan.");
     if (date && date < start) return dialogError("Tenggat NC harus pada atau setelah tanggal mulai audit.");
     if (finding && !reason) return dialogError("Isi alasan perubahan.");
-    const file = await storeAuditEvidence(data.get("findingEvidence"));
-    if (file === false) return;
+    const attachments = [];
+    for (const candidate of data.getAll("findingEvidence")) {
+      const file = await storeAuditEvidence(candidate);
+      if (file === false) return;
+      if (file) attachments.push(file);
+    }
     const rows = caseFindings(external);
-    const row = finding || { id: String(Math.max(0, ...rows.map(item => Number(item.id))) + 1).padStart(3, "0"), auditor: role };
+    const row = finding || { id: String(Math.max(0, ...rows.map(item => Number(item.id))) + 1).padStart(3, "0"),
+      auditor: role, auditorUserId: activeIdentity || role, auditorName: actingName() };
     if (finding) (row.changes ??= []).push({ before: row.category + " · " + row.title, after: category + " · " + title,
-      reason, at: new Date().toISOString(), by: accounts[role].name });
-    Object.assign(row, { title, iso: data.get("scheme") + " · " + data.get("clause").trim(), category, pic: data.get("pic"),
-      dueDate: date, due: date ? displayDate(date) : "—", evidence: file?.name || row.evidence, evidenceFile: file || row.evidenceFile,
+      reason, at: new Date().toISOString(), by: actingName() });
+    const pic = availablePics.find(([id]) => id === data.get("pic"));
+    if (!pic) return dialogError("Pilih PIC dari daftar. Minta Admin menambahkan penugasan PIC jika daftar kosong.");
+    Object.assign(row, { title, iso: data.get("scheme") + " · " + data.get("clause").trim(), category, pic: pic[1], picUserId: pic[0],
+      dueDate: date, due: date ? displayDate(date) : "—",
       lkpk: { ...row.lkpk, auditorNote: data.get("auditorNote").trim() } });
+    if (attachments.length) {
+      row.evidenceFiles = [...findingAttachments(row), ...attachments];
+      row.evidence = row.evidenceFiles.map(file => file.name).join(" · ");
+    }
     if (!finding) rows.push(row);
     if (source.item) source.item.findingId = row.id;
     commit(finding ? "Perubahan temuan tercatat." : "Temuan baru tercatat.");
@@ -348,6 +411,13 @@ function findingEditor(external, finding, source = {}) {
     textarea("title", "Uraian temuan", finding?.title || source.title || "") + pickPic + due + files + noteField +
     (finding ? text("reason", "Alasan perubahan") : ""), "Simpan temuan", storeFinding);
   const categoryInput = dialog.querySelector("#category");
+  if (source.item?.ids.length > 1) {
+    const standardInput = dialog.querySelector("#scheme");
+    standardInput.addEventListener("change", () => {
+      const clauseInput = dialog.querySelector("#clause");
+      clauseInput.value = source.item.ids.find(([standard]) => standard === standardInput.value)?.[1] || "";
+    });
+  }
   const dueInput = dialog.querySelector("#due");
   let adjusted = Boolean(finding?.dueDate);
   const apply = () => {
@@ -380,6 +450,7 @@ async function storeAuditEvidence(file) {
 }
 
 async function downloadAuditEvidence(record) {
+  if (record?.sample) return downloadSamplePDF(record.name, "Audit Plan Lembaga Sertifikasi", [externalMeta(), "Jadwal: " + auditDateLabel(state.external)]);
   if (!record?.fileId) return;
   try {
     const file = await previewFileRequest("readonly", store => store.get(record.fileId));
