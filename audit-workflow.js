@@ -1,6 +1,6 @@
 "use strict";
 
-const schemes = ["ISO 9001", "ISO 14001", "ISO 45001"];
+const schemes = ["ISO 9001", "ISO 14001", "ISO 28000", "ISO 45001", "ISO 50001", "ISO 55001", "ISO 37001", "ISO 37301", "ISO 27001", "ISO 22301", "SMK3"];
 const sampleQuestions = {
   "ISO 9001": [["9.2", "Apakah program dan bukti pelaksanaan audit tersedia?"], ["7.5", "Apakah informasi terdokumentasi yang digunakan masih berlaku?"]],
   "ISO 14001": [["6.1.2", "Apakah aspek lingkungan kegiatan sudah didata?"], ["8.1", "Apakah pengendalian operasi dapat ditunjukkan?"]],
@@ -21,29 +21,29 @@ function createAuditScenario() {
   return {
     phase: "planning",
     draft: { title: "Audit IMS Semester II", unit: "Unit Pembangkit A", date: "2026-12-07", scheme: ["ISO 9001", "ISO 14001"], duration: 3, team: "Aditya Pratama, Faris Pradana", focus: "Operasi, Pemeliharaan, dan Lingkungan" },
-    saved: false, planNote: "", letter: "", amsStatus: "", checklist: null, followups: {}, dueHistory: [], approval: "", preparation: {}, lkpkAcceptance: "", lkpkSignature: ""
+    saved: false, letter: "", noticeLetter: "", checklist: null, followups: {}, preparation: {}, lkpk: createLkpk()
   };
 }
 
 const auditPhase = {
-  planning: ["Draf rencana", "MBP HO / Perencana"], planReview: ["Menunggu tinjauan rencana", "Lead Auditor"],
-  planCorporate: ["Menunggu persetujuan rencana", "MR Korporat"],
-  scheduled: ["Terjadwal", "Lead Auditor"], fieldwork: ["Pelaksanaan audit", "Tim audit"],
-  closing: ["Closing audit", "Lead Auditor"], followup: ["Tindak lanjut dan verifikasi", "Auditee, MR Unit, dan Auditor internal"],
-  corporate: ["Menunggu pengesahan", "MR Korporat"], closed: ["Audit disahkan", "Selesai"]
+  planning: ["Draf program", "SMT HO"], scheduled: ["Terjadwal", "SMT Unit dan tim audit"],
+  fieldwork: ["Berlangsung", "Tim audit"], closing: ["Finalisasi LKPK", "Auditor dan pihak unit"],
+  revision: ["Perlu Revisi", "Tim audit"], followup: ["Tindak Lanjut", "PIC Auditee dan tim audit"],
+  closed: ["Closed", "Selesai"], postponed: ["Ditunda", "SMT HO"], cancelled: ["Dibatalkan", "SMT HO"]
 };
+
 const auditAccess = {
-  program: ["planner", "internal", "auditor", "smt", "admin"],
-  "audit-plan": ["planner", "internal", "auditor", "admin", "corporate"],
-  assignment: ["planner", "internal", "auditor", "smt", "admin"],
-  fieldwork: ["internal", "auditor"],
-  "audit-checklist": ["planner", "internal", "auditor", "admin"],
+  program: ["planner", "internal", "auditor", "smt", "reviewerUnit", "corporate"],
+  "audit-plan": ["planner", "internal", "auditor", "smt", "reviewerUnit", "corporate"],
+  assignment: ["planner", "internal", "auditor", "smt", "reviewerUnit", "corporate"],
+  fieldwork: ["internal", "auditor", "smt"],
+  "audit-checklist": ["planner", "internal", "auditor", "smt"],
   closing: ["internal"],
-  lkpk: ["internal", "auditor", "auditee", "reviewerUnit", "corporate", "smt"],
-  "internal-follow": ["auditee", "reviewerUnit", "auditor", "internal"],
+  lkpk: ["planner", "internal", "auditor", "auditee", "reviewerUnit", "corporate", "smt"],
+  "internal-follow": ["planner", "auditee", "reviewerUnit", "auditor", "internal", "corporate", "smt"],
   "corporate-review": ["corporate"],
   "audit-deadlines": ["admin"],
-  "audit-master": ["admin", "planner"], "sample-admin": ["admin"], "sample-notices": ["auditee", "reviewerUnit", "corporate"]
+  "audit-master": ["admin", "planner"], "sample-admin": ["admin"], "sample-notices": ["planner", "auditee", "smt", "reviewerUnit", "corporate", "internal", "auditor", "external"]
 };
 const auditTitles = {
   program: "Program & Rencana Audit", "audit-plan": "Audit Plan", assignment: "Detail & Penugasan",
@@ -52,17 +52,26 @@ const auditTitles = {
   "audit-deadlines": "Tenggat Temuan", "audit-master": "Master Audit", "sample-admin": "Akses Eksternal", "sample-notices": "Notifikasi Tugas"
 };
 const treatmentLabels = {
-  todo: ["Belum diajukan", "warning"], unit: ["Menunggu persetujuan MR Unit", "warning"],
-  unitRevision: ["Perlu perbaikan", "warning"], verification: ["Menunggu verifikasi auditor", ""],
-  auditorRevision: ["Perlu perbaikan", "warning"], verified: ["Terverifikasi", "success"]
+  todo: ["Belum diajukan", "warning"],
+  verification: ["Menunggu Auditor", "warning"],
+  leadVerification: ["Menunggu Lead Auditor", "warning"],
+  auditorRevision: ["Perlu perbaikan", "warning"],
+  verified: ["Closed", "success"]
 };
+
 let focusedFollowUp = "";
 
 function canOpenInternal(target) {
+  if (target === "sample-notices" && isExternalActor()) return true;
   if (!(auditAccess[target] ?? []).includes(role)) return false;
-  if (target === "closing") return state.audit.phase === "closing";
-  if (target === "lkpk") return state.finalized || (["internal", "reviewerUnit"].includes(role) && state.audit.phase === "closing");
-  if (target === "fieldwork") return ["fieldwork", "closing", "followup", "corporate", "closed"].includes(state.audit.phase);
+  if (["audit-plan", "assignment", "fieldwork", "audit-checklist", "lkpk", "closing", "internal-follow"].includes(target) &&
+      !canReadAuditUnit(activeUnitRecord())) return false;
+  if (["closing", "lkpk"].includes(target)) {
+    if (!["closing", "revision", "followup", "closed"].includes(state.audit.phase)) return false;
+    return state.audit.lkpk.stage !== "draft" || ["internal", "auditor", "planner"].includes(role);
+  }
+  if (target === "fieldwork") return ["fieldwork", "closing", "revision", "followup", "closed"].includes(state.audit.phase);
+  if (target === "audit-checklist") return Boolean(state.audit.checklist);
   return true;
 }
 
@@ -72,7 +81,7 @@ function auditStatus() {
 }
 
 function currentAuditMeta() {
-  return `AUD-2026-042 · ${escapeHTML(state.audit.draft.unit)} · Audit internal IMS`;
+  return `${auditIdentifier()} · ${escapeHTML(state.audit.draft.unit)} · Audit internal IMS`;
 }
 
 function displayDate(value) {
@@ -108,14 +117,14 @@ function activeInternalFindings() {
 }
 
 function assignedAuditor(finding) {
-  return finding.auditor || (finding.id === "018" ? "internal" : "auditor");
+  return finding.auditor || "auditor";
 }
 
 function exampleFindingDeadline(start, category) {
   const rules = state.samples.deadlineRule;
-  if (category === "Observasi" && !rules.includeObservation) return "";
+  if (category === "Observasi") return "";
   const date = new Date(`${start}T00:00:00Z`);
-  const days = category === "NC Major" ? rules.major : category === "NC Minor" ? rules.minor : rules.observation;
+  const days = category === "NC Major" ? rules.major : rules.minor;
   for (let count = 0; count < days;) {
     date.setUTCDate(date.getUTCDate() + 1);
     if (rules.calendar === "calendar" || (date.getUTCDay() > 0 && date.getUTCDay() < 6)) count++;
@@ -124,7 +133,8 @@ function exampleFindingDeadline(start, category) {
 }
 
 function bankQuestions(scheme) {
-  return [...sampleQuestions[scheme], ...state.samples.questionAdditions.filter(q => q.scheme === scheme).map(q => [q.clause, q.question])];
+  const example = sampleQuestions[scheme] || [[scheme === "SMK3" ? "1.1" : "4.1", "Bukti penerapan persyaratan tersedia pada fungsi terkait?"]];
+  return [...example, ...state.samples.questionAdditions.filter(q => q.scheme === scheme).map(q => [q.clause, q.question, q.area])];
 }
 
 function treatmentFor(id) {
@@ -132,36 +142,21 @@ function treatmentFor(id) {
 }
 
 function followUpOwner(finding, status) {
-  if (["todo", "unitRevision", "auditorRevision"].includes(status)) return "auditee";
-  if (status === "unit") return "reviewerUnit";
+  if (["todo", "auditorRevision"].includes(status)) return "auditee";
   if (status === "verification") return assignedAuditor(finding);
+  if (status === "leadVerification") return "internal";
   return "";
 }
 
-function sampleFollowUpRecipient(finding, status) {
-  const sender = { unit: "auditee", unitRevision: "reviewerUnit", verification: "reviewerUnit", auditorRevision: assignedAuditor(finding) }[status];
-  return role === sender ? followUpOwner(finding, status) : "";
-}
-
 function ownFollowUpTasks() {
-  if (state.audit.phase !== "followup" || !canOpen("internal-follow")) return [];
+  if (!state.finalized || !canOpen("internal-follow")) return [];
   return activeInternalFindings().flatMap(finding => {
     const follow = treatmentFor(finding.id);
     if (followUpOwner(finding, follow.status) !== role) return [];
     const [phase, tone] = treatmentLabels[follow.status];
-    const label = { todo: "Isi tindak lanjut", unitRevision: "Lengkapi pengajuan", auditorRevision: "Lengkapi pengajuan", unit: "Tinjau bukti", verification: "Tinjau untuk verifikasi" }[follow.status];
-    const instructions = { todo: "Isi tindakan dan lampirkan bukti.", unitRevision: "Baca catatan MR Unit sebelum mengirim ulang.", auditorRevision: "Baca catatan auditor sebelum mengirim ulang.", unit: "Periksa tindakan dan bukti yang diajukan Auditee.", verification: "Periksa pengajuan yang sudah disetujui MR Unit." };
     return [{ title: escapeHTML(finding.title), meta: `Temuan ${finding.id} · ${currentAuditMeta()}`, route: "internal-follow",
-      findingId: finding.id, label, phase, tone, status: "action", instruction: instructions[follow.status] }];
+      findingId: finding.id, label: "Buka tindak lanjut", phase, tone, status: "action", instruction: "Buka temuan untuk melihat status bukti dan tindakan yang tersedia." }];
   });
-}
-
-function treatmentDetails(finding, follow) {
-  if (finding.category === "Observasi") return [
-    ["Rencana perbaikan", escapeHTML(follow.action)], ["Bukti pendukung", escapeHTML(follow.evidence)]
-  ];
-  return [["Analisis penyebab", escapeHTML(follow.cause)], ["Koreksi", escapeHTML(follow.correction)], ["Bukti koreksi", escapeHTML(follow.correctionEvidence || "—")],
-    ["Tindakan korektif", escapeHTML(follow.action)], ["Bukti tindakan korektif", escapeHTML(follow.evidence)]];
 }
 
 function advanceAudit(phase, message, target) {
@@ -171,47 +166,44 @@ function advanceAudit(phase, message, target) {
 }
 
 function internalTask() {
-  if (!Object.values(auditAccess).some(r => r.includes(role))) return null;
-  const phase = state.audit.phase;
-  const needs = activeInternalFindings().map(f => treatmentFor(f.id).status);
-  const mine = {
-    planner: phase === "planning", internal: ["planReview", "scheduled", "fieldwork", "closing"].includes(phase) || phase === "followup" && activeInternalFindings().some(f => assignedAuditor(f) === role && treatmentFor(f.id).status === "verification"),
-    auditor: phase === "fieldwork" || phase === "followup" && activeInternalFindings().some(f => assignedAuditor(f) === role && treatmentFor(f.id).status === "verification"),
-    auditee: phase === "followup" && needs.some(s => ["todo", "unitRevision", "auditorRevision"].includes(s)),
-    reviewerUnit: phase === "closing" && !state.audit.lkpkAcceptance || phase === "followup" && needs.includes("unit"), corporate: ["planCorporate", "corporate"].includes(phase), smt: phase === "scheduled" && !state.audit.preparation.notice, admin: false
-  }[role];
-  const route = {
-    planner: ["planning", "planReview", "planCorporate"].includes(phase) ? "audit-plan" : "assignment",
-    internal: { planning: "audit-plan", planReview: "audit-plan", planCorporate: "audit-plan", scheduled: "assignment", fieldwork: "fieldwork", closing: "closing", followup: "internal-follow", corporate: "lkpk", closed: "lkpk" }[phase],
-    auditor: ["planning", "planReview", "planCorporate", "scheduled"].includes(phase) ? "assignment" : phase === "fieldwork" || phase === "closing" ? "fieldwork" : "internal-follow",
-    auditee: "internal-follow", reviewerUnit: phase === "closing" ? "lkpk" : "internal-follow", corporate: phase === "planCorporate" ? "audit-plan" : "corporate-review", smt: "assignment", admin: "audit-deadlines"
-  }[role];
-  const label = { "audit-plan": "Buka Audit Plan", assignment: "Lihat penugasan", fieldwork: "Buka pelaksanaan audit", closing: "Buka rekap closing", lkpk: phase === "closing" ? "Tinjau hasil closing" : "Lihat hasil LKPK", "internal-follow": "Buka tindak lanjut internal", "corporate-review": "Buka pengesahan", "audit-deadlines": "Lihat tenggat temuan" }[route];
-  return { title: escapeHTML(state.audit.draft.title), meta: currentAuditMeta(), route, label, phase: auditPhase[phase][0], tone: phase === "closed" ? "success" : "warning",
-    status: phase === "closed" ? "complete" : mine ? "action" : "waiting", instruction: phase === "closed" ? "Rekap audit telah disahkan." : mine ? "Buka audit untuk mengerjakan tahap yang menjadi tanggung jawab Anda." : `Tahap ini ditangani oleh ${auditPhase[phase][1]}.` };
+  if (!Object.values(auditAccess).some(list => list.includes(role)) || role === "external") return null;
+  const { phase, lkpk } = state.audit;
+  let route;
+  let mine = false;
+  if (phase === "planning") {
+    if (role !== "planner") return null;
+    route = "audit-plan";
+    mine = true;
+  } else if (["postponed", "cancelled"].includes(phase)) {
+    route = "audit-plan";
+  } else if (phase === "scheduled") {
+    route = "assignment";
+    mine = ["internal", "auditor"].includes(role) || role === "smt" && !state.audit.preparation.notice;
+  } else if (phase === "fieldwork") {
+    route = ["internal", "auditor"].includes(role) ? "fieldwork" : "assignment";
+    mine = route === "fieldwork";
+  } else if (phase === "closing" || phase === "revision") {
+    route = canOpen("lkpk") ? "lkpk" : "assignment";
+    if (route === "lkpk") {
+      const eligible = { draft: ["internal", "auditor"], shared: ["auditee", "smt", "internal", "auditor"], revision: ["internal", "auditor", "auditee"],
+        approval: [lkpkRoute(false).find(actor => !lkpk.approvals[actor])] };
+      mine = (eligible[lkpk.stage] || []).includes(role);
+    }
+  } else {
+    route = phase === "closed" ? "lkpk" : "internal-follow";
+  }
+  if (!canOpen(route)) return null;
+  const [label] = auditPhase[phase];
+  return { title: escapeHTML(state.audit.draft.title), meta: currentAuditMeta(), route, label: "Buka audit", phase: label, tone: phase === "closed" ? "success" : "warning",
+    status: phase === "closed" ? "complete" : mine ? "action" : "waiting", instruction: mine ? "Buka audit untuk melihat tindakan yang tersedia." : "Buka audit untuk melihat progresnya." };
 }
 
 function auditProgram() {
-  const work = internalTask();
-  return `${header("Program Audit Tahunan", "Pantau jadwal dan status audit internal yang berada dalam lingkup Anda.")}
-    <div class="stack">${panel("Jadwal audit", `<article class="audit-card"><div><h3>${work.title}</h3><p class="meta">${work.meta} · ${displayDate(state.audit.draft.date)}</p>${auditStatus()}</div>${button(work.label, work.route, "primary")}</article>`)}
-    ${panel("Agenda 52 Weeks", annualAgenda(), "Contoh agenda lintas unit dan skema")}</div>`;
+  return programAndUnitsView();
 }
 
 function annualAgenda() {
-  const draft = state.audit.draft;
-  const filters = state.samples.agendaFilter ?? { unit: "", type: "", scheme: "" };
-  const records = [...annualSchedule, [draft.date, draft.unit, draft.scheme.join(", "), "Audit internal"]]
-    .filter(([, unit, scheme, type]) => (!filters.unit || unit === filters.unit) && (!filters.type || type === filters.type) && (!filters.scheme || scheme.includes(filters.scheme)))
-    .sort((a, b) => a[0].localeCompare(b[0]));
-  return `<div class="table-wrap" tabindex="0" aria-label="Agenda mingguan"><table><thead><tr><th scope="col">Minggu</th><th scope="col">Tanggal</th><th scope="col">Unit</th><th scope="col">Skema</th><th scope="col">Kegiatan</th></tr></thead><tbody>
-    ${records.map(([date, unit, scheme, type]) => {
-      const thursday = new Date(`${date}T00:00:00Z`);
-      thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
-      const week = Math.ceil((1 + (thursday - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / 86400000) / 7);
-      return `<tr><td>W${String(week).padStart(2, "0")}</td><td>${displayDate(date)}</td><td>${escapeHTML(unit)}</td><td>${escapeHTML(scheme)}</td><td>${type}</td></tr>`;
-    }).join("") || '<tr><td colspan="5">Tidak ada kegiatan untuk filter ini.</td></tr>'}</tbody></table></div>
-    <div class="panel-body">${button("Filter jadwal", "audit-agenda-filter", "small")}${Object.values(filters).some(Boolean) ? ` <span class="meta">${escapeHTML(Object.values(filters).filter(Boolean).join(" · "))}</span>` : ""}</div>`;
+  return annualAgendaView();
 }
 
 function agendaSessions(plan) {
@@ -232,129 +224,204 @@ function agendaMarkup(plan) {
 }
 
 function auditPlan() {
-  const { phase, draft, saved, planNote } = state.audit;
-  const canEdit = role === "planner" && phase === "planning";
-  const review = role === "internal" && phase === "planReview" || role === "corporate" && phase === "planCorporate";
-  const editButtons = canEdit ? button(saved ? "Ubah rencana" : "Susun rencana", "plan-edit", saved ? "" : "primary") + (saved ? button("Ajukan rencana", "plan-send", "primary") : "") : "";
-  const reviewButtons = review ? button("Minta revisi", "plan-return") + button(role === "internal" ? "Teruskan ke MR Korporat" : "Setujui paket perencanaan", "plan-confirm", "primary") : "";
-  return `${header("Audit Plan", currentAuditMeta(), auditStatus())}
-    <div class="stack">${phase === "planning" && planNote ? note("Catatan tinjauan", escapeHTML(planNote), "warning") : ""}
-      ${panel("Cakupan dan penugasan", `<div class="panel-body">${facts([["Unit", escapeHTML(draft.unit)], ["Tanggal mulai", displayDate(draft.date)], ["Skema", draft.scheme.join(", ")], ["Durasi", `${draft.duration} hari`], ["Tim auditor", escapeHTML(draft.team)], ["Area audit", escapeHTML(draft.focus)]], "inline")}</div>`)}
-      ${panel("Agenda harian", agendaMarkup(draft), `Template contoh · ${(samplePlanTemplates[draft.template] ?? samplePlanTemplates.unit).label} · ${draft.duration} hari`)}
-      ${phase === "planCorporate" ? note("Skenario persetujuan contoh", "MR Korporat meninjau paket perencanaan sebelum pembekalan.") : ""}
-    </div>${actions(review ? "Periksa cakupan, jadwal, dan tim sebelum menyetujui." : "Lihat status rencana dan tahapan berikutnya.",
-      button("Kembali ke program", "program") + editButtons + reviewButtons)}`;
+  const { phase, draft, saved } = state.audit;
+  const program = programFor();
+  const edit = role === "planner" && phase === "planning";
+  const warnings = auditTeamWarning(draft, activeUnitRecord());
+  const editButtons = edit ? button(saved ? "Ubah Audit Unit" : "Susun Audit Unit", "plan-edit", "primary") +
+    (saved ? button("Isi nomor surat AMS", "plan-letters") + button("Tetapkan dan Kirim", "plan-send", "primary") : "") : "";
+  const scheduleButtons = role === "planner" && ["scheduled", "postponed", "cancelled"].includes(phase)
+    ? button("Jadwalkan ulang", "ops-reschedule", "primary") + (phase === "scheduled" ? button("Tunda", "ops-postpone") + button("Batalkan", "ops-cancel") : "") : "";
+  const standardsButton = role === "planner" && ["scheduled", "fieldwork"].includes(phase) ? button("Ubah standar", "ops-standards") : "";
+  const areaButton = role === "internal" && ["scheduled", "fieldwork"].includes(phase) ? button("Tugaskan auditor per area", "ops-assign-areas") : "";
+  const letters = panel("Surat program", `<div class="panel-body">${facts([["Surat pemberitahuan", escapeHTML(program.noticeLetter || "Belum diisi")], ["Surat tugas", escapeHTML(program.letter || "Belum diisi")]], "inline")}
+    <div class="actions">${program.noticeLetter ? actionLink("Unduh surat pemberitahuan", "audit-letter", "notice", "small") : ""}${program.letter ? actionLink("Unduh surat tugas", "audit-letter", "assignment", "small") : ""}</div></div>`);
+  const programInfo = panel("Program Audit", `<div class="panel-body">${facts([["Program", escapeHTML(program.id + " · " + program.title)], ["Periode", displayDate(program.start) + " – " + displayDate(program.end)],
+    ["Sasaran", escapeHTML(program.objectives)], ["Lingkup", escapeHTML(program.scope)]], "inline")}</div>`, program.status);
+  const details = panel("Cakupan dan penugasan", `<div class="panel-body">${facts([["Unit", escapeHTML(draft.unit)], ["Jadwal", escapeHTML(auditDateLabel(draft))], ["Standar", escapeHTML(draft.scheme.join(", "))],
+    ["Lead Auditor", escapeHTML(draft.lead || "Belum dipilih")], ["Tim auditor", escapeHTML(draft.team)], ["Area/Fungsi", escapeHTML((draft.areas || []).map(area => area + (draft.areaAssignments?.[area] ? " · " + accounts[draft.areaAssignments[area]].name : "")).join(", "))]], "inline")}</div>`);
+  const history = state.audit.scheduleHistory || [];
+  const historyPanel = history.length ? panel("Riwayat jadwal", '<div class="panel-body"><ul class="plain-list">' + history.map(item =>
+    '<li><strong>Versi ' + item.version + ' · ' + escapeHTML((item.beforeLabel || formatScheduleDate(item.before)) + " → " + (item.afterLabel || formatScheduleDate(item.after))) +
+    '</strong><span>' + escapeHTML(item.reason) + '</span></li>').join("") + '</ul></div>') : "";
+  return header("Audit Plan", currentAuditMeta(), auditStatus()) + '<div class="stack">' + programInfo + details +
+    (warnings.length ? note("Peringatan penugasan", '<ul>' + warnings.map(text => '<li>' + escapeHTML(text) + '</li>').join("") + '</ul>', "warning") : "") +
+    panel("Agenda harian", agendaMarkup(draft), (samplePlanTemplates[draft.template] ?? samplePlanTemplates.unit).label) + letters + historyPanel + '</div>' +
+    actions("", button("Kembali ke program", "program") + editButtons + scheduleButtons + standardsButton + areaButton);
 }
 
 function assignmentView() {
-  const { phase, draft, letter, preparation, amsStatus } = state.audit;
-  const canStart = role === "internal" && phase === "scheduled";
-  const ready = letter && sampleBriefings.every(([key]) => preparation[key]);
-  const numbered = canStart ? button(letter ? "Uji ulang respons AMS" : "Ambil nomor surat AMS", "ams-sample", "", "aria-label=\"Simulasikan pengambilan nomor AMS\"") : "";
-  const prep = sampleBriefings.map(([key, owner, label]) => `<article class="dash-item"><div><h3>${label}</h3><p class="meta">${owner}</p></div>${preparation[key] ? badge("Selesai", "success") : phase === "scheduled" && role === (key === "notice" ? "smt" : "internal") && (key !== "brief" || letter) ? actionLink("Tandai selesai", "audit-prepare", key, "small") : badge("Menunggu", "warning")}</article>`).join("");
+  const { phase, draft, preparation } = state.audit;
+  const editable = ["internal", "auditor"].includes(role) && phase === "scheduled";
+  const requests = preparation.requests || [];
+  const requestRows = requests.map(item => {
+    const fileLinks = item.files.map((file, i) => actionLink("Unduh " + escapeHTML(file.name), "audit-support-download", item.id + ":" + i, "small")).join("");
+    return `<article class="dash-item"><div><h3>${escapeHTML(item.title)}</h3><p class="meta">${escapeHTML(item.area)} · ${item.status}</p>
+      ${fileLinks ? '<div class="actions">' + fileLinks + '</div>' : ""}</div><div class="actions">
+      ${role === "smt" ? actionLink("Unggah data", "audit-support-upload", item.id, "small") : ""}
+      ${editable && item.status === "Diunggah" ? actionLink("Minta kelengkapan", "audit-support-more", item.id, "small") : ""}</div></article>`;
+  }).join("");
+  const details = panel("Persiapan audit", `<div class="panel-body">${facts([["Jadwal diterima / auditee diberi tahu", preparation.notice ? "Terkonfirmasi" : "Menunggu konfirmasi SMT Unit"],
+    ["Informasi pembekalan", escapeHTML(preparation.briefing || "Belum dijadwalkan")], ["Evaluasi Audit Plan", escapeHTML(preparation.evaluation || "Belum dicatat")]], "inline")}
+    <div class="actions">${phase === "scheduled" && role === "smt" && !preparation.notice ? button("Konfirmasi penerimaan jadwal", "audit-receive") : ""}
+    ${phase === "scheduled" && role === "planner" ? button("Jadwalkan pembekalan", "audit-briefing") : ""}
+    ${editable ? button("Catat evaluasi Audit Plan", "audit-eval") : ""}</div></div>`);
   return `${header("Detail & penugasan audit", currentAuditMeta(), auditStatus())}
-    <div class="stack">${panel("Informasi penugasan", `<div class="panel-body">${facts([["Jadwal mulai", displayDate(draft.date)], ["Tim auditor", escapeHTML(draft.team)], ["Durasi", `${draft.duration} hari`], ["Skema", draft.scheme.join(", ")], ["Area audit", escapeHTML(draft.focus)], ["Nomor surat tugas · AMS", escapeHTML(letter || "Menunggu nomor surat")]], "inline")}</div>`)}
-    ${phase === "scheduled" && amsStatus ? note("Respons AMS contoh", escapeHTML(amsStatus), letter ? "success" : "warning") : ""}
-    ${phase === "scheduled" ? panel("Persiapan audit", prep, "Skenario uji · surat, persiapan unit, dan pembekalan") : ""}
-    ${letter ? panel("Surat penugasan contoh", `<div class="panel-body actions">${actionLink("Lihat surat tugas", "audit-letter", "assignment", "small")}${actionLink("Lihat surat pemberitahuan", "audit-letter", "notice", "small")}</div>`, "Dokumen simulasi berdasarkan rencana yang disetujui") : ""}
-    ${panel("Agenda penugasan", agendaMarkup(draft))}</div>
-    ${actions(canStart && !ready ? "Lengkapi persiapan dan nomor surat contoh untuk memulai audit." : "Agenda dan penugasan tersedia pada audit ini.",
-        button("Kembali ke program", "program") + numbered + (canStart && ready ? button("Mulai audit", "audit-start", "primary") :
-          phase === "fieldwork" && canOpen("fieldwork") ? button("Buka pelaksanaan audit", "fieldwork", "primary") : ""))}`;
+    <div class="stack">${panel("Informasi penugasan", `<div class="panel-body">${facts([["Jadwal", escapeHTML(auditDateLabel(draft))], ["Tim auditor", escapeHTML(draft.team)],
+      ["Standar", escapeHTML(draft.scheme.join(", "))], ["Area audit", escapeHTML(draft.focus)]], "inline")}</div>`)}${details}
+      ${panel("Permintaan data pendukung", requestRows || '<div class="panel-body">Belum ada permintaan.</div>')}
+      ${panel("Agenda penugasan", agendaMarkup(draft))}</div>
+    ${actions("", button("Lihat Audit Plan", "audit-plan") + (editable ? button("Minta data pendukung", "audit-request") + (draft.tentative ? "" : button("Audit dimulai", "audit-start", "primary")) :
+      phase === "fieldwork" && canOpen("fieldwork") ? button("Buka pelaksanaan audit", "fieldwork", "primary") : ""))}`;
 }
 
 function fieldworkView() {
-  const { phase } = state.audit;
-  const isActive = phase === "fieldwork";
+  const audit = state.audit;
+  const active = audit.phase === "fieldwork" && ["internal", "auditor"].includes(role);
+  const notes = audit.preparation;
+  const comments = (notes.fieldComments || []).map(comment =>
+    `<li><strong>${escapeHTML(comment.by)} · ${localeAuditTime(comment.at)}</strong><span>${escapeHTML(comment.text)}</span></li>`).join("");
+  const attachments = ["opening", "closing"].filter(kind => notes[kind + "File"]).map(kind =>
+    actionLink("Unduh daftar hadir " + kind, "audit-meeting-file", kind, "small")).join("");
   return `${header("Pelaksanaan audit", currentAuditMeta(), auditStatus())}
-    <div class="stack">${panel("Cakupan pelaksanaan", `<div class="panel-body">${facts([["Skema", state.audit.draft.scheme.join(", ")], ["Area audit", escapeHTML(state.audit.draft.focus)], ["Tim auditor", escapeHTML(state.audit.draft.team)]], "inline")}</div>`)}
-    ${panel("Temuan tercatat", table(state.findings, false), "Periksa temuan yang akan dibahas saat closing.")}</div>
-    ${actions(isActive ? "Catat hasil pemeriksaan selama audit berlangsung." : "Tahap pelaksanaan dapat dimulai setelah rencana disetujui.",
-      button("Lihat checklist", "audit-checklist") + (isActive ? button("Catat temuan", "new-finding", role === "internal" ? "" : "primary") : "") +
-      (role === "internal" && isActive ? button("Buka closing audit", "start-closing", "primary") : ""))}`;
+    <div class="stack">${panel("Catatan pelaksanaan", `<div class="panel-body">${facts([["Opening meeting", escapeHTML(notes.opening || "Belum dicatat")], ["Closing meeting", escapeHTML(notes.closing || "Belum dicatat")],
+      ["Review dokumen", escapeHTML(notes.documentReview || "Belum dicatat")], ["Identifikasi awal dan diskusi", escapeHTML(notes.fieldNotes || "Belum dicatat")]], "inline")}
+      <div class="actions">${attachments}${active ? button("Catat pelaksanaan", "audit-field-notes") : ""}
+      ${audit.phase === "fieldwork" && role === "smt" ? button("Tambah komentar", "audit-field-comment") : ""}</div>
+      ${comments ? `<details class="section-gap"><summary>Komentar SMT Unit</summary><ul class="plain-list">${comments}</ul></details>` : ""}</div>`)}
+      ${panel("Temuan tercatat", table(state.findings, false))}</div>
+    ${actions("", button("Buka checklist", "audit-checklist") + (active ? (!state.findings.length ? button("Muat temuan contoh", "audit-load-examples") : "") +
+      button("Catat temuan", "new-finding") + button("Pelaksanaan selesai", "start-closing", "primary") : ""))}`;
+}
+
+function buildAuditChecklist(draft = state.audit.draft) {
+  const selected = draft.scheme;
+  const areas = draft.areas?.length ? draft.areas : ["Sistem Manajemen"];
+  const items = selected.flatMap(scheme => bankQuestions(scheme).map(([clause, question, area], i) =>
+    ({ ids: [[scheme, clause]], area: area || areas[i % areas.length], question, result: "", note: "" })));
+  for (const group of [sampleEquivalence, ...(state.samples.equivalence || [])]) {
+    if (!group.sources.every(([scheme]) => selected.includes(scheme))) continue;
+    const equivalents = group.sources.map(([scheme, clause]) => items.find(item => item.ids.length === 1 && item.ids[0][0] === scheme && item.ids[0][1] === clause));
+    if (equivalents.every(Boolean)) {
+      for (const equivalent of equivalents) items.splice(items.indexOf(equivalent), 1);
+      items.push({ ids: group.sources, area: group.area || "Operasi", question: group.prompt, result: "", note: "" });
+    }
+  }
+  return { items };
+}
+
+function checklistMarkup(items, external = false) {
+  const mode = external ? state.external.checklistGroup : state.audit.checklistGroup;
+  const editable = external ? isExternalActor() && state.external.status === "running" :
+    ["internal", "auditor"].includes(role) && state.audit.phase === "fieldwork";
+  const groups = new Map();
+  items.forEach(item => {
+    const i = external ? state.external.checklist.indexOf(item) : state.audit.checklist.items.indexOf(item);
+    const key = mode === "clause" ? item.ids[0][1] : item.area;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ item, i });
+  });
+  return `<div class="actions">${actionLink("Per Area/Fungsi", external ? "external-group-area" : "checklist-group", "area", mode !== "clause" ? "primary small" : "small")}
+    ${actionLink("Per klausul", external ? "external-group-clause" : "checklist-group", "clause", mode === "clause" ? "primary small" : "small")}</div>
+    ${[...groups].map(([name, entries]) => panel(escapeHTML((mode === "clause" ? "Klausul " : "") + name), entries.map(({ item, i }) =>
+      `<article class="dash-item"><div><h3>${escapeHTML(item.question)}</h3><p class="meta">${escapeHTML(item.ids.map(pair => pair.join(" · ")).join(" / "))}</p>
+      <p>${escapeHTML(item.result || "Belum diisi")}${item.note ? " · " + escapeHTML(item.note) : ""}</p></div>
+      ${editable ? `<div class="actions">${actionLink("Isi pemeriksaan", external ? "external-check-item" : "checklist-item", i, "small")}
+      ${!external && ["Tidak Sesuai", "Observasi"].includes(item.result) && !item.findingId ? actionLink("Buat temuan", "checklist-finding", i, "small") : ""}</div>` : ""}</article>`).join(""))).join("")}`;
+}
+
+function editChecklistItem(item) {
+  const choices = ["Sesuai", "Tidak Sesuai", "Observasi", "Tidak Berlaku"];
+  const select = field("result", "Hasil pemeriksaan", `<select name="result" id="result">${choices.map(value => `<option${item.result === value ? " selected" : ""}>${value}</option>`).join("")}</select>`);
+  const notes = field("note", "Catatan pemeriksaan", `<textarea id="note" name="note">${escapeHTML(item.note)}</textarea>`);
+  return openDialog("Isi checklist", escapeHTML(item.question), select + notes, "Simpan pemeriksaan", data => {
+    item.result = data.get("result");
+    item.note = data.get("note").trim();
+    commit("Hasil pemeriksaan tersimpan.");
+  });
 }
 
 function checklistView() {
-  const prepared = state.audit.checklist;
-  const content = prepared
-    ? state.audit.draft.scheme.map(scheme => panel(scheme, `<div class="panel-body"><ul class="plain-list">
-        ${(prepared.items?.[scheme] ?? bankQuestions(scheme)).map(([id, question]) => `<li><strong>${escapeHTML(id)}</strong><span>${escapeHTML(question)}</span></li>`).join("")}</ul></div>`)).join("")
-    : note("Checklist belum dibuat", "Saat rencana disetujui, checklist dapat disiapkan dari skema audit yang dipilih.", "warning");
-  const combined = prepared?.equivalence;
-  const canGenerate = role === "internal" && (state.audit.phase === "scheduled" || state.audit.phase === "fieldwork" && !prepared);
-  return `${header("Checklist audit", currentAuditMeta(), badge(prepared ? "Draf tersedia" : "Belum tersedia", prepared ? "success" : "warning"))}
-    <div class="stack">${content}${combined ? panel("Pemeriksaan gabungan · EQ-01", `<div class="panel-body"><p>${escapeHTML(combined.prompt)}</p><p>Rujukan: ${escapeHTML(combined.sources.map(source => source.join(" · ")).join(" / "))}</p></div>`, "Pemetaan contoh · kedua skema dipilih") : ""}</div>${actions(prepared ? `Checklist contoh · versi ${prepared.version || 1}` : "Gunakan bank pertanyaan contoh sesuai skema Audit Plan.",
-        (state.audit.phase === "fieldwork" && canOpen("fieldwork") ? button("Kembali ke pelaksanaan", "fieldwork") : button("Lihat penugasan", "assignment")) +
-        (canGenerate ? button(prepared ? "Perbarui checklist contoh" : "Siapkan checklist", "checklist-generate", "primary") : ""))}`;
+  const { items } = state.audit.checklist;
+  const assignments = state.audit.draft.areaAssignments || {};
+  const ordered = [...items].sort((a, b) => Number(assignments[b.area] === role) - Number(assignments[a.area] === role));
+  return `${header("Checklist audit", currentAuditMeta(), auditStatus())}
+    <div class="stack">${checklistMarkup(ordered)}</div>${actions("", button("Kembali ke pelaksanaan", canOpen("fieldwork") ? "fieldwork" : "assignment"))}`;
 }
 
 function internalFollowView() {
-  const phase = state.audit.phase;
-  if (!state.finalized) return `${header("Tindak lanjut internal", currentAuditMeta(), auditStatus())}${note("Menunggu LKPK terbit", "Tugas temuan muncul setelah Lead Auditor menerbitkan LKPK.")}`;
+  if (!state.finalized) return `${header("Tindak lanjut internal", currentAuditMeta(), auditStatus())}${note("Menunggu LKPK terbit", "Pengajuan bukti tersedia setelah persetujuan LKPK selesai.")}`;
   const findings = activeInternalFindings();
   const selected = findings.find(item => item.id === focusedFollowUp);
-  const cards = (selected ? [selected] : findings).map(f => {
-    const follow = treatmentFor(f.id);
-    const [label, tone] = treatmentLabels[follow.status];
-    const owner = followUpOwner(f, follow.status);
-    const canSubmit = role === owner && role === "auditee";
-    const canReview = role === owner && ["unit", "verification"].includes(follow.status);
-    const recipient = sampleFollowUpRecipient(f, follow.status);
-    const returnBy = follow.status === "unitRevision" ? roles.reviewerUnit : roles[assignedAuditor(f)];
-    const next = {
-      todo: "Auditee menyiapkan tindakan dan bukti.",
-      unit: "Terkirim ke MR Unit untuk ditinjau.",
-      verification: `Disetujui MR Unit dan diteruskan ke ${accounts[assignedAuditor(f)].name} untuk verifikasi.`,
-      unitRevision: `Dikembalikan oleh ${returnBy}. Auditee dapat memperbarui dan mengirim ulang.`,
-      auditorRevision: `Dikembalikan oleh ${returnBy}. Auditee dapat memperbarui dan mengirim ulang.`,
-      verified: "Auditor telah memverifikasi tindakan dan bukti."
-    }[follow.status];
-    const rowActions = canSubmit ? actionLink(follow.status === "todo" ? "Isi tindak lanjut" : "Lengkapi pengajuan", "internal-submit", f.id)
-      : canReview ? actionLink(role === "reviewerUnit" ? "Setujui tindak lanjut" : "Verifikasi temuan", "internal-confirm", f.id) + actionLink("Minta perbaikan", "internal-return", f.id, "small") : "";
-    const content = `<div class="panel-body"><div class="task-caption">${categoryBadge(f.category)}<span class="meta">Tenggat ${escapeHTML(f.due)} · ${escapeHTML(f.pic)} · Auditor ${accounts[assignedAuditor(f)].name}</span></div>
-      <p class="follow-next">${next}${follow.version ? ` <span class="meta">Versi ${follow.version}</span>` : ""}</p>
-      ${follow.note && ["unitRevision", "auditorRevision"].includes(follow.status) ? `<div class="section-gap">${note("Catatan perbaikan", escapeHTML(follow.note), "warning")}</div>` : ""}
-      ${follow.version ? facts(treatmentDetails(f, follow), "inline") : ""}
-      ${rowActions || follow.history.length ? `<div class="actions section-gap">${rowActions}${follow.history.length ? actionLink("Riwayat pengajuan", "internal-history", f.id, "quiet small") : ""}</div>` : ""}
-      ${recipient ? `<div class="follow-handoff"><span class="meta">Mode uji</span>${actionLink(`Lanjut sebagai ${roles[recipient]}`, "internal-handoff", f.id, "small")}</div>` : ""}</div>`;
-    return `<section class="panel"><div class="panel-head"><div><h2 tabindex="-1" data-follow-heading="${f.id}">${escapeHTML(f.title)}</h2><p>Temuan ${f.id} · ${escapeHTML(f.iso)}</p></div>${badge(label, tone)}</div>${content}</section>`;
+  const cards = (selected ? [selected] : findings).map(finding => {
+    const follow = treatmentFor(finding.id);
+    const [status, tone] = treatmentLabels[follow.status];
+    const owner = followUpOwner(finding, follow.status);
+    const evidence = (follow.files || []).map((f, i) => actionLink(escapeHTML(f.name), "internal-evidence", finding.id + ":" + i, "small")).join("");
+    const controls = role !== owner ? "" : role === "auditee" ? actionLink(follow.version ? "Kirim ulang bukti" : "Ajukan bukti", "internal-submit", finding.id) :
+      actionLink("Verifikasi bukti", "internal-confirm", finding.id) + actionLink("Kembalikan", "internal-return", finding.id, "small");
+    const overdue = finding.dueDate && finding.dueDate < (state.samples.deadlineAsOf || auditToday()) && follow.status !== "verified";
+    return panel(escapeHTML(finding.title), `<div class="panel-body" data-follow-heading="${finding.id}" tabindex="-1"><div class="task-caption">${categoryBadge(finding.category)}${badge(status, tone)}
+      ${overdue ? badge("Lewat tenggat", "warning") : ""}</div>
+      <p class="meta">${escapeHTML(finding.iso)} · PIC ${escapeHTML(finding.pic)} · Tenggat ${escapeHTML(finding.due || "—")}</p>
+      ${follow.note ? note("Alasan pengembalian", escapeHTML(follow.note), "warning") : ""}
+      ${follow.version ? facts([["Pelaksanaan tindak lanjut", escapeHTML(follow.action)], ["Bukti", escapeHTML(follow.evidence)]], "inline") : ""}
+      <div class="actions section-gap">${evidence}${controls}${follow.history.length ? actionLink("Riwayat verifikasi", "internal-history", finding.id, "small") : ""}</div></div>`, auditIdentifier() + "-" + finding.id);
   });
-  const hint = phase === "corporate" ? "Seluruh temuan terverifikasi dan audit menunggu pengesahan MR Korporat." :
-    phase === "closed" ? "MR Korporat telah mengesahkan audit." : "Pengajuan baru masuk ke MR Unit, lalu ke Auditor internal untuk verifikasi.";
-  return `${header("Tindak lanjut internal", currentAuditMeta(), auditStatus())}<div class="stack">
-    ${note(phase === "closed" ? "Audit disahkan" : "Status tindak lanjut", hint, phase === "closed" ? "success" : "")}
-    ${cards.join("") || note("Tidak ada temuan aktif", "LKPK tidak memuat temuan yang perlu ditindaklanjuti.")}</div>
-    ${actions("", (selected ? button("Lihat semua temuan", "internal-follow") : "") + button("Lihat LKPK", "lkpk"))}`;
+  return `${header("Tindak lanjut internal", currentAuditMeta(), auditStatus())}<div class="stack">${cards.join("") || note("Tidak ada temuan", "Audit tidak memiliki temuan aktif.")}</div>
+    ${actions("", (selected ? button("Lihat semua temuan", "internal-follow") : "") + button("Lihat LKPK final", "lkpk") + button("Unduh status tindak lanjut", "internal-status-pdf"))}`;
+}
+
+function closeAuditWhenVerified(message) {
+  const pending = activeInternalFindings().some(item => item.category !== "Observasi" && treatmentFor(item.id).status !== "verified");
+  if (!pending && state.audit.phase !== "closed") {
+    state.audit.phase = "closed";
+    auditNotice(["corporate"], "Audit otomatis Closed", auditIdentifier() + " · " + state.audit.draft.unit);
+    return commit(message + " Audit otomatis Closed.");
+  }
+  return commit(message);
 }
 
 function corporateView() {
-  const ready = state.audit.phase === "corporate";
-  const closed = state.audit.phase === "closed";
-  const active = activeInternalFindings();
-  const done = active.filter(item => treatmentFor(item.id).status === "verified").length;
-  return `${header("Pengesahan audit", currentAuditMeta(), auditStatus())}
-    <div class="stack">${panel("Ringkasan pengesahan", `<div class="panel-body">${facts([["Temuan aktif", active.length], ["Terverifikasi", `${done} dari ${active.length}`], ["Pengesah", escapeHTML(state.audit.approval || "MR Korporat")]], "inline")}</div>`)}
-    ${!ready && !closed ? note("Belum siap disahkan", "Audit masuk ke pengesahan setelah temuan aktif diverifikasi.") : ""}
-    ${ready || closed ? panel("Rekap temuan", table(active, false)) : ""}
-    ${panel("Antrean pengesahan", [...(ready || closed ? [{ id: "AUD-2026-042", unit: state.audit.draft.unit, count: done, signer: state.audit.approval }] : []), ...state.samples.otherApprovals].map(audit => `<article class="dash-item"><div><h3>${audit.id} · ${escapeHTML(audit.unit)}</h3><p class="meta">${audit.count} temuan terverifikasi</p></div>${badge(audit.signer ? "Disahkan" : "Siap disahkan", audit.signer ? "success" : "warning")}</article>`).join(""), "Skenario uji · pengesahan lebih dari satu audit")}</div>
-    ${actions(closed ? "Pengesahan sudah tercatat." : "Tinjau rekap dan LKPK sebelum pengesahan.",
-      (state.finalized ? button("Lihat LKPK", "lkpk") : "") + (ready ? button("Sahkan audit", "corporate-confirm", "primary") : "") + (state.samples.otherApprovals.some(a => !a.signer) ? button("Pilih audit untuk disahkan", "corporate-batch") : "") + button("Simulasikan ringkasan", "sample-digest"))}`;
+  return header("Ringkasan audit", "Jadwal, progres LKPK, dan tindak lanjut lintas unit") +
+    '<div class="stack">' + panel("Agenda 52 Weeks", annualAgenda()) + summaryPanel() + '</div>' +
+    actions("", button("Buka daftar Audit Unit", "program") + (canOpen("external-list") ? button("Buka audit eksternal", "external-list") : ""));
+}
+
+function auditToday() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
 
 function deadlinesView() {
-  const rows = activeInternalFindings().map(f => `<article class="dash-item"><div><h3>Temuan ${f.id} · ${escapeHTML(f.title)}</h3><span class="meta">${escapeHTML(f.due)} · ${escapeHTML(f.pic)}</span></div>${state.audit.phase === "closed" ? badge("Audit disahkan", "success") : actionLink("Ubah tenggat", "deadline-edit", f.id, "small")}</article>`);
   const rule = state.samples.deadlineRule;
-  return `${header("Tenggat temuan", currentAuditMeta(), button("Simulasikan eskalasi", "sample-reminders", "primary"))}<div class="stack">
-    ${panel("Aturan tenggat contoh", `<div class="panel-body">${facts([["Jenis hari", rule.calendar === "workday" ? "Senin–Jumat" : "Kalender"], ["Major", `${rule.major} hari`], ["Minor", `${rule.minor} hari`], ["Observasi", rule.includeObservation ? `${rule.observation} hari` : "Tanpa tenggat"]], "inline")}${button("Atur tenggat contoh", "sample-deadline-rule", "small")}</div>`, "Berlaku pada temuan baru")}
-    ${panel("Tenggat aktif", rows.join("") || '<div class="panel-body">Tidak ada temuan aktif.</div>')}
-    ${panel("Riwayat perubahan", `<div class="panel-body">${state.audit.dueHistory.length ? `<ul class="plain-list">${state.audit.dueHistory.map(x => `<li>Temuan ${x.id} · ${escapeHTML(x.before)} → ${escapeHTML(x.after)} · ${escapeHTML(x.reason)}</li>`).join("")}</ul>` : "<p>Belum ada perubahan tenggat.</p>"}</div>`)}</div>`;
+  const rows = activeInternalFindings().filter(finding => finding.category !== "Observasi").map(f => {
+    const overdue = f.dueDate && f.dueDate < (state.samples.deadlineAsOf || auditToday()) && treatmentFor(f.id).status !== "verified";
+    return `<article class="dash-item"><div><h3>${escapeHTML(f.title)}</h3><p class="meta">${escapeHTML(f.due)} · ${escapeHTML(f.pic)}</p></div>${overdue ? badge("Lewat tenggat", "warning") : ""}</article>`;
+  });
+  return `${header("Tenggat temuan", currentAuditMeta(), button("Pilih tanggal simulasi", "sample-as-of"))}<div class="stack">
+    ${panel("Default tenggat NC", `<div class="panel-body">${facts([["Jenis hari", rule.calendar === "workday" ? "Senin–Jumat" : "Kalender"], ["Major", rule.major + " hari"], ["Minor", rule.minor + " hari"]], "inline")}
+      ${button("Atur tenggat contoh", "sample-deadline-rule", "small")}</div>`)}
+    ${panel("Tenggat NC", rows.join("") || '<div class="panel-body">Belum ada temuan NC aktif.</div>')}</div>`;
 }
 
 function masterAuditView() {
-  return `${header("Bank pertanyaan", "Pertanyaan dipilih otomatis sesuai skema pada Audit Plan.", badge(simulation))}
-    <div class="stack">${schemes.map(s => panel(s, `<div class="panel-body"><ul class="plain-list">${bankQuestions(s).map(([clause, question]) => `<li><strong>${escapeHTML(clause)}</strong><span>${escapeHTML(question)}</span></li>`).join("")}</ul></div>`)).join("")}
-    ${panel("Pemetaan klausul contoh", `<div class="panel-body"><p>${sampleEquivalence.sources.map(source => source.join(" · ")).join(" / ")}</p><p>${sampleEquivalence.prompt}</p></div>`, "EQ-01 · gabungkan pemeriksaan hanya bila kedua skema dipilih")}</div>
-    ${actions("Pertanyaan baru dipakai pada pembangkitan checklist berikutnya.", role === "admin" ? button("Tambah pertanyaan contoh", "checklist-bank-add", "primary") : "")}`;
+  const admin = role === "admin";
+  const catalog = extraStandards().map(standard => {
+    const items = bankQuestions(standard);
+    return '<details class="panel-body"><summary>' + escapeHTML(standard) + ' · ' + items.length + ' pertanyaan</summary><ul class="plain-list">' +
+      items.map(([clause, question, area]) => '<li><strong>' + escapeHTML(clause + (area ? " · " + area : "")) + '</strong><span>' + escapeHTML(question) + '</span></li>').join("") + '</ul></details>';
+  }).join("");
+  const units = unitMaster.map(unit => '<article class="dash-item"><div><h3>' + escapeHTML(unit.name) + '</h3><p class="meta">' +
+    escapeHTML(unit.code + " · " + unit.type + " · " + unit.city) + '</p></div></article>').join("");
+  return header("Master Audit", "Referensi standar, Area/Fungsi, pertanyaan, dan sertifikat", badge(simulation)) + '<div class="stack">' +
+    panel("Unit", units) + panel("Area/Fungsi", '<div class="panel-body">' + escapeHTML(auditAreas().join(" · ")) +
+    (admin ? '<div class="actions">' + button("Tambah Area/Fungsi", "ops-add-area", "small") + '</div>' : "") + '</div>') +
+    panel("Standar dan Bank Pertanyaan", catalog + (admin ? '<div class="panel-body actions">' + button("Tambah standar", "ops-add-standard", "small") + button("Tambah pertanyaan", "checklist-bank-add", "small") + '</div>' : "")) +
+    panel("Pemetaan klausul setara contoh", '<div class="panel-body"><ul class="plain-list">' +
+    [sampleEquivalence, ...(state.samples.equivalence || [])].map(group => '<li><strong>' +
+      escapeHTML(group.sources.map(source => source.join(" · ")).join(" / ")) + '</strong><span>' + escapeHTML(group.prompt) + '</span></li>').join("") + '</ul>' +
+    (role === "planner" ? button("Tambah pemetaan", "ops-equivalence", "small") : "") + '</div>') +
+    (admin ? adminControls() : "") + '</div>';
 }
 
 const auditPages = {
@@ -365,21 +432,31 @@ const auditPages = {
 
 function editPlan() {
   const draft = state.audit.draft;
-  const checks = `<fieldset class="field"><legend>Skema audit</legend><div class="check-list">${schemes.map(s => `<label class="check-option"><input type="checkbox" name="scheme" value="${s}" ${draft.scheme.includes(s) ? "checked" : ""}> ${s}</label>`).join("")}</div></fieldset>`;
-  const duration = field("duration", "Durasi", `<select id="duration" name="duration">${[2, 3, 4].map(n => `<option value="${n}"${draft.duration === n ? " selected" : ""}>${n} hari</option>`).join("")}</select>`);
-  const unitTemplate = field("template", "Template agenda contoh", `<select id="template" name="template">${Object.entries(samplePlanTemplates).map(([key, template]) => `<option value="${key}"${(draft.template || "unit") === key ? " selected" : ""}>${template.label}</option>`).join("")}</select>`, "Perubahan template, durasi, atau tim membuat rancangan sesi baru.");
-  openDialog("Susun Audit Plan", currentAuditMeta(), textField("title", "Nama audit", draft.title) + textField("unit", "Unit kerja", draft.unit) +
-    unitTemplate + `<div class="form-row">${textField("date", "Tanggal mulai", draft.date, "date")}${duration}</div>` + checks + textField("team", "Tim auditor", draft.team) + textField("focus", "Area audit", draft.focus), "Simpan draf", data => {
+  const available = extraStandards();
+  const standards = masterCheckboxes("scheme", "Standar audit", available, draft.scheme);
+  const units = masterCheckboxes("unit", "Unit atau unit gabungan", unitMaster.map(unit => [unit.code, unit.name]), draft.unitCodes || []);
+  const areas = masterCheckboxes("areas", "Area/Fungsi", auditAreas(), draft.areas || []);
+  const duration = selectValues("duration", "Durasi pola agenda", ["2", "3", "4"], String(draft.duration));
+  const template = selectValues("template", "Pola agenda contoh", Object.entries(samplePlanTemplates).map(([key, value]) => [key, value.label]), draft.template || "unit");
+  const areaType = selectValues("areaType", "Cakupan persetujuan LKPK", [["unit", "Area Unit"], ["ho", "Area Head Office"]], auditAreaIsHo() ? "ho" : "unit");
+  const lead = selectValues("lead", "Lead Auditor", [["", "Pilih Lead Auditor"], accounts.internal.name], draft.lead || "");
+  const member = '<label class="check-option"><input type="checkbox" name="member" value="yes"' + (draft.team.includes(accounts.auditor.name) ? " checked" : "") + '> ' + accounts.auditor.name + ' · Auditor</label>';
+  openDialog("Susun Audit Unit", escapeHTML(programFor().title), units + scheduleFields(draft) + areaType + template + duration + standards + areas + lead + member, "Simpan draf", data => {
     const scheme = data.getAll("scheme");
-    if (!scheme.length) return dialogError("Pilih minimal satu skema audit.");
-    const team = data.get("team").trim();
-    const durationValue = Number(data.get("duration"));
+    const schedule = readSchedule(data);
+    const chosen = unitMaster.filter(unit => data.getAll("unit").includes(unit.code));
+    const selectedAreas = data.getAll("areas");
+    if (!schedule) return;
+    if (!scheme.length || !chosen.length || !selectedAreas.length) return dialogError("Pilih unit, standar, dan Area/Fungsi.");
+    const team = [data.get("lead"), data.has("member") ? accounts.auditor.name : ""].filter(Boolean).join(", ");
+    const duration = Number(data.get("duration"));
     const template = data.get("template");
-    state.audit.draft = { title: data.get("title").trim(), unit: data.get("unit").trim(), date: data.get("date"),
-      scheme, duration: durationValue, team, template, focus: data.get("focus").trim(),
-      sessions: draft.team === team && draft.duration === durationValue && (draft.template || "unit") === template ? draft.sessions : undefined };
+    state.audit.draft = { ...draft, ...schedule, unit: chosen.map(unit => unit.name).join(" & "), unitCodes: chosen.map(unit => unit.code),
+      city: [...new Set(chosen.map(unit => unit.city))].join(" / "), scheme, duration, team, template, areaType: data.get("areaType"),
+      lead: data.get("lead"), areas: selectedAreas, focus: selectedAreas.join(", "),
+      sessions: draft.team === team && draft.duration === duration && (draft.template || "unit") === template ? draft.sessions : undefined };
     state.audit.saved = true;
-    commit("Draf Audit Plan disimpan.");
+    commit("Draf Audit Unit disimpan.");
   });
 }
 
@@ -408,171 +485,229 @@ function editAgendaSession(id) {
     });
 }
 
-function newInternalFinding() {
-  const options = state.audit.draft.scheme.map(s => `<option>${s}</option>`).join("");
-  openDialog("Catat temuan baru", currentAuditMeta(), field("scheme", "Skema ISO", `<select name="scheme" id="scheme">${options}</select>`) +
-    textField("clause", "Klausul / kriteria", "8.1") + chooseCategory("NC Minor", false) + textarea("title", "Uraian temuan") + textField("pic", "PIC auditee", "Tim Operasi"), "Simpan temuan", data => {
-    const id = String(Math.max(16, ...state.findings.map(item => Number(item.id))) + 1).padStart(3, "0");
-    const category = data.get("category");
-    const dueDate = exampleFindingDeadline(state.audit.draft.date, category);
-    state.findings.push({ id, iso: `${data.get("scheme")} · ${data.get("clause").trim()}`,
-      title: data.get("title").trim(), pic: data.get("pic").trim(), category, auditor: role, dueDate, due: dueDate ? displayDate(dueDate) : "Tanpa tenggat" });
-    commit(`Temuan ${id} disimpan.`);
-  });
-}
-
 function submitTreatment(finding) {
-  const f = treatmentFor(finding.id);
-  const observation = finding.category === "Observasi";
-  const correction = observation ? "" : textarea("cause", "Analisis penyebab", f.cause || "Distribusi dokumen belum tercatat per penerima.") +
-    textarea("correction", "Koreksi langsung", f.correction || "Bagikan revisi terbaru ke seluruh penerima.") +
-    localEvidence("correctionEvidence", "Bukti koreksi (PDF)", "Bukti-koreksi.pdf", f.correctionEvidence);
-  const evidenceExample = observation ? "Bukti-rencana-perbaikan.pdf" : "Bukti-tindakan-korektif.pdf";
-  openDialog(f.version ? "Lengkapi tindak lanjut" : "Isi tindak lanjut", `Temuan ${finding.id} · ${escapeHTML(finding.title)}`, correction +
-    textarea("action", observation ? "Rencana tindakan perbaikan" : "Tindakan korektif", f.action || "Perbarui daftar distribusi dan periksa penerimaan.") +
-    localEvidence("evidence", observation ? "Bukti pendukung (PDF)" : "Bukti tindakan korektif (PDF)", evidenceExample, f.evidence), f.version ? "Kirim ulang" : "Ajukan ke MR Unit", data => {
-    const evidence = evidenceName(data, "evidence", evidenceExample, f.evidence);
-    const correctionEvidence = observation ? "" : evidenceName(data, "correctionEvidence", "Bukti-koreksi.pdf", f.correctionEvidence);
-    if (!evidence || !observation && !correctionEvidence) return dialogError("Lengkapi bukti dengan PDF maksimal 10 MB atau gunakan bukti contoh.");
-    const version = f.version + 1;
-    const snapshot = { cause: data.get("cause")?.trim() || "", correction: data.get("correction")?.trim() || "", correctionEvidence, action: data.get("action").trim(), evidence };
-    state.audit.followups[finding.id] = { ...f, ...snapshot, status: "unit", note: "", version,
-      history: [...f.history, { role, version, event: "Pengajuan dikirim", snapshot }] };
+  const follow = treatmentFor(finding.id);
+  const label = finding.category === "Observasi" ? "Pelaksanaan rencana perbaikan" : "Pelaksanaan koreksi dan tindakan korektif";
+  const files = field("files", "Bukti pelaksanaan", '<input id="files" name="files" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx">', "Maksimum 8 MB per berkas");
+  const sample = '<label class="check-option"><input name="sample" value="yes" type="checkbox"> Gunakan bukti contoh</label>';
+  return openDialog("Ajukan bukti tindak lanjut", escapeHTML(finding.title), textarea("action", label, follow.action) + files + sample, "Kirim ke Auditor", async data => {
+    const description = data.get("action").trim();
+    if (!description) return dialogError("Jelaskan pelaksanaan tindak lanjut.");
+    const records = [];
+    for (const file of data.getAll("files")) {
+      const record = await storeAuditEvidence(file);
+      if (record === false) return;
+      if (record) records.push(record);
+    }
+    const evidence = records.length ? records.map(file => file.name).join(", ") : data.get("sample") ? "Bukti-tindak-lanjut-contoh.pdf" : follow.evidence;
+    if (!evidence) return dialogError("Lampirkan bukti atau pilih bukti contoh.");
+    const version = follow.version + 1;
+    const update = { action: description, evidence, files: records.length ? records : data.get("sample") ? [] : follow.files || [] };
+    state.audit.followups[finding.id] = { ...follow, ...update, version, status: "verification", note: "",
+      history: [...follow.history, { role, version, event: "Bukti diajukan", at: new Date().toISOString(), ...update }] };
     focusedFollowUp = finding.id;
-    commit("Pengajuan diteruskan ke MR Unit.");
+    auditNotice([assignedAuditor(finding)], "Bukti tindak lanjut diajukan", auditIdentifier() + "-" + finding.id);
+    commit("Bukti dikirim ke Auditor yang bertugas.");
   });
 }
 
 function internalWorkflowAction(action, id) {
-  const { phase, draft, preparation } = state.audit;
-  const planReview = role === "internal" && phase === "planReview" || role === "corporate" && phase === "planCorporate";
-  if (action === "plan-edit" && role === "planner" && phase === "planning") return editPlan();
-  if (action === "plan-session" && role === "planner" && phase === "planning" && state.audit.saved) return editAgendaSession(id);
-  if (action === "plan-session-add" && role === "planner" && phase === "planning" && state.audit.saved) return editAgendaSession();
-  if (action === "audit-agenda-filter" && canOpen("program")) {
-    const current = state.samples.agendaFilter ?? {};
-    const units = [...new Set([...annualSchedule.map(row => row[1]), draft.unit])];
+  const audit = state.audit;
+  const { phase, draft, preparation } = audit;
+  const auditor = ["internal", "auditor"].includes(role) && canReadAuditUnit(activeUnitRecord());
+  if (action === "audit-agenda-filter" && (canOpen("program") || role === "corporate")) {
+    const current = state.samples.agendaFilter || {};
+    const units = [...new Set(agendaRows().map(row => row[1]))];
     const options = (key, label, labels) => field(key, label, `<select id="${key}" name="${key}"><option value="">Semua</option>${labels.map(value => `<option${current[key] === value ? " selected" : ""}>${escapeHTML(value)}</option>`).join("")}</select>`);
-    return openDialog("Filter agenda mingguan", simulation, options("unit", "Unit", units) + options("type", "Jenis audit", ["Audit internal", "Audit eksternal"]) + options("scheme", "Skema", schemes), "Terapkan filter", data => {
+    return openDialog("Filter agenda mingguan", simulation, options("unit", "Unit", units) + options("type", "Jenis audit", ["Internal", "Eksternal"]) + options("scheme", "Standar", extraStandards()), "Terapkan filter", data => {
       state.samples.agendaFilter = Object.fromEntries(data);
       commit();
     });
   }
-  if (action === "plan-send" && role === "planner" && phase === "planning" && state.audit.saved)
-    return advanceAudit("planReview", "Rencana diajukan ke Lead Auditor.");
-  if (action === "plan-return" && planReview)
-    return openDialog("Minta revisi Audit Plan", "Catatan akan tampil bagi perencana.", textarea("note", "Catatan revisi"), "Kirim catatan", data => {
-      state.audit.planNote = data.get("note").trim();
-      advanceAudit("planning", "Rencana dikembalikan ke perencana.");
-    });
-  if (action === "plan-confirm" && planReview) {
-    if (role === "internal") return advanceAudit("planCorporate", "Paket perencanaan diteruskan ke MR Korporat.");
-    return openDialog("Setujui paket perencanaan?", simulation, "", "Setujui rencana", () => advanceAudit("scheduled", "Rencana disetujui. Tim dapat memulai persiapan."));
+  if (role === "planner" && phase === "planning") {
+    if (action === "plan-edit") return editPlan();
+    if (audit.saved && action === "plan-session") return editAgendaSession(id);
+    if (audit.saved && action === "plan-session-add") return editAgendaSession();
+    if (audit.saved && action === "plan-letters") {
+      return openDialog("Isi nomor surat dari AMS", "Salin nomor surat yang sudah diterbitkan di AMS.",
+        textField("notice", "Nomor surat pemberitahuan", programFor().noticeLetter || "SP-042/IMS/2026") +
+        textField("assignment", "Nomor surat tugas", programFor().letter || "ST-042/IMS/2026"), "Simpan nomor surat", data => {
+          const notice = data.get("notice").trim();
+          const letter = data.get("assignment").trim();
+          if (!notice || !letter) return dialogError("Isi kedua nomor surat dari AMS.");
+          programFor().noticeLetter = notice;
+          programFor().letter = letter;
+          commit("Nomor surat disimpan.");
+        });
+    }
+if (audit.saved && action === "plan-send") return setProgramAndSend();
   }
-  if (action === "ams-sample" && role === "internal" && phase === "scheduled") {
-    return openDialog("Simulasi pengambilan nomor surat AMS", "FR PL02 dan FR PL07 · pilih respons uji", field("response", "Respons AMS", '<select id="response" name="response"><option value="available">Nomor tersedia</option><option value="waiting">Surat belum terbit</option><option value="error">Layanan sementara tidak tersedia</option></select>'), "Jalankan simulasi", data => {
-      const response = data.get("response");
-      if (response === "available") state.audit.letter = `ST-042/IMS/${draft.date.slice(0, 4)}`;
-      state.audit.amsStatus = { available: "Nomor surat contoh ditemukan.", waiting: "AMS belum menerbitkan nomor. Periksa kembali setelah surat terbit.", error: "AMS sementara tidak dapat dihubungi. Coba lagi." }[response];
-      if (state.audit.letter && response !== "available") state.audit.amsStatus += " Nomor yang sudah diperoleh tetap tersimpan.";
-      commit(state.audit.amsStatus);
-    });
-  }
-  if (action === "audit-prepare" && phase === "scheduled" && sampleBriefings.some(([key]) => key === id) && role === (id === "notice" ? "smt" : "internal") && (id !== "brief" || state.audit.letter)) {
-    preparation[id] = true;
-    return commit("Tugas persiapan ditandai selesai.");
-  }
-  if (action === "audit-letter" && canOpen("assignment") && state.audit.letter && ["assignment", "notice"].includes(id)) {
+
+  if (action === "audit-letter" && (canOpen("assignment") || canOpen("audit-plan")) && ["notice", "assignment"].includes(id)) {
     const title = id === "assignment" ? "Surat Tugas Auditor" : "Surat Pemberitahuan Audit";
-    const letter = id === "assignment" ? state.audit.letter : `SP-042/IMS/${draft.date.slice(0, 4)}`;
-    const entries = [["Nomor contoh", letter], ["Audit", draft.title], ["Unit", draft.unit], ["Jadwal mulai", displayDate(draft.date)], ["Tim", draft.team], ["Cakupan", draft.focus]];
-    return openDialog(title, simulation, facts(entries.map(([label, value]) => [label, escapeHTML(value)]), "inline"), "Unduh PDF contoh", () => {
-      downloadSamplePDF(`${id === "assignment" ? "Surat-Tugas" : "Surat-Pemberitahuan"}-AUD-2026-042.pdf`, title, entries.map(([label, value]) => `${label}: ${value}`));
+    const program = programFor();
+    const letter = id === "assignment" ? program.letter : program.noticeLetter;
+    if (letter) downloadSamplePDF(title.replaceAll(" ", "-") + ".pdf", title, ["Nomor: " + letter, "Program: " + program.id + " " + program.title, "Lampiran Audit Unit dan tim:",
+      ...state.auditUnits.filter(row => row.programId === program.id).map(row => row.id + " | " + row.audit.draft.unit + " | " + auditDateLabel(row.audit.draft) + " | " + row.audit.draft.team)]);
+    return;
+  }
+  if (phase === "scheduled" && action === "audit-receive" && role === "smt") {
+    return openDialog("Konfirmasi penerimaan", "Catat bahwa jadwal diterima dan Auditee sudah diberi tahu.", "", "Konfirmasi penerimaan", () => {
+      preparation.notice = true;
+      commit("Penerimaan jadwal tercatat.");
     });
   }
-  if (action === "audit-start" && role === "internal" && phase === "scheduled" && state.audit.letter && sampleBriefings.every(([key]) => preparation[key])) return advanceAudit("fieldwork", "Pelaksanaan audit dimulai.", "fieldwork");
+  if (phase === "scheduled" && action === "audit-briefing" && role === "planner") {
+    return openDialog("Jadwalkan pembekalan", "Pembekalan dilaksanakan di luar aplikasi.", textField("brief", "Jadwal dan informasi pembekalan", preparation.briefing || ""), "Simpan jadwal", data => {
+      preparation.briefing = data.get("brief").trim();
+      commit("Informasi pembekalan tersedia.");
+    });
+  }
+  if (phase === "scheduled" && action === "audit-eval" && auditor) {
+    return openDialog("Evaluasi Audit Plan", currentAuditMeta(), textarea("evaluation", "Catatan evaluasi", preparation.evaluation || ""), "Simpan evaluasi", data => {
+      preparation.evaluation = data.get("evaluation").trim();
+      auditNotice(["planner"], "Catatan evaluasi Audit Plan tersedia", draft.unit);
+      commit("Evaluasi tersimpan.");
+    });
+  }
+  if (phase === "scheduled" && action === "audit-request" && auditor) {
+    return openDialog("Minta data pendukung", currentAuditMeta(), textField("title", "Data yang diminta") + textField("area", "Klausul atau Area/Fungsi", draft.focus), "Kirim permintaan", data => {
+      const requests = preparation.requests ??= [];
+      requests.push({ id: String(requests.length + 1), title: data.get("title").trim(), area: data.get("area").trim(), files: [], status: "Diminta" });
+      auditNotice(["smt"], "Data pendukung diminta", draft.unit);
+      commit("Permintaan terkirim ke SMT Unit.");
+    });
+  }
+  const [request, fileIndex] = (id || "").split(":");
+  const item = (preparation.requests || []).find(row => row.id === request);
+  if (item && canOpen("assignment") && ["planner", "smt", "internal", "auditor"].includes(role)) {
+    if (action === "audit-support-download") return downloadAuditEvidence(item.files[Number(fileIndex)]);
+    if (action === "audit-support-more" && auditor && item.status === "Diunggah") {
+      item.status = "Perlu Dilengkapi";
+      auditNotice(["smt"], "Data pendukung perlu dilengkapi", item.title);
+      return commit("Permintaan kelengkapan dikirim.");
+    }
+    if (action === "audit-support-upload" && role === "smt") {
+      return openDialog("Unggah data pendukung", escapeHTML(item.title), field("files", "Berkas", '<input id="files" name="files" type="file" multiple required accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx">', "Maksimum 8 MB per berkas"), "Simpan unggahan", async data => {
+        const files = [];
+        for (const file of data.getAll("files")) {
+          const record = await storeAuditEvidence(file);
+          if (record === false) return;
+          if (record) files.push(record);
+        }
+        item.files.push(...files);
+        item.status = "Diunggah";
+        auditNotice(["internal", "auditor"], "Data pendukung diunggah", item.title);
+        commit("Unggahan ditambahkan ke riwayat permintaan.");
+      });
+    }
+  }
+  if (action === "audit-start" && auditor && phase === "scheduled" && !draft.tentative) return advanceAudit("fieldwork", "Status audit Berlangsung.", "fieldwork");
+  if (action === "audit-meeting-file" && canOpen("fieldwork") && ["opening", "closing"].includes(id)) {
+    return downloadAuditEvidence(preparation[id + "File"]);
+  }
+  if (action === "audit-field-comment" && role === "smt" && phase === "fieldwork") {
+    return openDialog("Komentari pelaksanaan", currentAuditMeta(), textarea("comment", "Komentar SMT Unit"), "Kirim komentar", data => {
+      const message = data.get("comment").trim();
+      if (!message) return dialogError("Isi komentar terlebih dahulu.");
+      (preparation.fieldComments ??= []).push({ by: accounts.smt.name, text: message, at: new Date().toISOString() });
+      auditNotice(["internal", "auditor"], "Komentar pelaksanaan dari SMT Unit", draft.unit);
+      commit("Komentar disimpan.");
+    });
+  }
+  if (action === "audit-field-notes" && auditor && phase === "fieldwork") {
+    const fields = [["opening", "Opening meeting · waktu dan peserta"], ["closing", "Closing meeting · waktu dan peserta"],
+      ["documentReview", "Review dokumen Auditee"], ["fieldNotes", "Diskusi dan identifikasi awal"]];
+    const attachments = ["opening", "closing"].map(kind => field(kind + "File", "Daftar hadir " + kind,
+      `<input id="${kind}File" name="${kind}File" type="file" accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx">`, "Opsional · maksimum 8 MB")).join("");
+    return openDialog("Catat pelaksanaan audit", currentAuditMeta(), fields.map(([name, label]) =>
+      field(name, label, `<textarea id="${name}" name="${name}">${escapeHTML(preparation[name] || "")}</textarea>`)).join("") + attachments, "Simpan catatan", async data => {
+      const update = Object.fromEntries(fields.map(([key]) => [key, data.get(key).trim()]));
+      for (const kind of ["opening", "closing"]) {
+        const record = await storeAuditEvidence(data.get(kind + "File"));
+        if (record === false) return;
+        if (record) update[kind + "File"] = record;
+      }
+      Object.assign(preparation, update);
+      commit("Catatan pelaksanaan disimpan.");
+    });
+  }
+  if (action === "checklist-group" && canOpen("audit-checklist")) {
+    audit.checklistGroup = id === "clause" ? "clause" : "area";
+    return commit();
+  }
+  if (auditor && phase === "fieldwork") {
+    if (action === "audit-load-examples" && !state.findings.length) {
+      const examples = sampleFindings.filter(row => draft.scheme.includes(row.iso.split(" · ")[0]));
+      if (!examples.length) return notify("Belum ada temuan contoh untuk standar ini. Gunakan Catat temuan.");
+      state.findings = examples.map(row => {
+        const dueDate = exampleFindingDeadline(draft.date, row.category);
+        return { ...row, dueDate, due: dueDate ? displayDate(dueDate) : "—", auditor: draft.team.includes(accounts.auditor.name) ? "auditor" : "internal",
+          lkpk: row.category === "Observasi" ? {} : { auditorNote: "Tinjau bukti pelaksanaan pada tahap tindak lanjut." } };
+      });
+      return commit("Temuan contoh ditambahkan.");
+    }
+    const check = audit.checklist?.items[Number(id)];
+    if (action === "checklist-item" && check) return editChecklistItem(check);
+    if (action === "checklist-finding" && check && !check.findingId && ["Tidak Sesuai", "Observasi"].includes(check.result)) {
+      return findingEditor(false, null, { scheme: check.ids[0][0], clause: check.ids[0][1], title: check.note || check.question, item: check, category: check.result === "Observasi" ? "Observasi" : "NC Minor" });
+    }
+    if (action === "new-finding") return findingEditor(false);
+    if (action === "start-closing") {
+      const missing = audit.checklist.items.filter(item => !item.result).length;
+      if (missing) return openDialog("Checklist belum lengkap", `${missing} item belum diisi.`, "", "Buka checklist", () => go("audit-checklist"));
+      return advanceAudit("closing", "Audit masuk tahap Finalisasi LKPK.", "lkpk");
+    }
+  }
   if (action === "checklist-bank-add" && role === "admin") {
-    return openDialog("Tambah pertanyaan contoh", simulation, field("scheme", "Skema", `<select id="scheme" name="scheme">${schemes.map(scheme => `<option>${scheme}</option>`).join("")}</select>`) +
+    return openDialog("Tambah pertanyaan contoh", simulation, selectValues("scheme", "Standar", extraStandards(), "ISO 9001") + selectValues("area", "Area/Fungsi", auditAreas(), "Sistem Manajemen") +
       textField("clause", "Klausul") + textarea("question", "Pertanyaan"), "Simpan pertanyaan", data => {
-        state.samples.questionAdditions.push({ scheme: data.get("scheme"), clause: data.get("clause").trim(), question: data.get("question").trim() });
+        state.samples.questionAdditions.push({ scheme: data.get("scheme"), area: data.get("area"), clause: data.get("clause").trim(), question: data.get("question").trim() });
         commit("Pertanyaan contoh ditambahkan.");
       });
   }
-  if (action === "checklist-generate" && role === "internal" && ["scheduled", "fieldwork"].includes(phase)) {
-    if (phase === "fieldwork" && state.audit.checklist) return;
-    const items = Object.fromEntries(draft.scheme.map(scheme => [scheme, bankQuestions(scheme)]));
-    const equivalence = sampleEquivalence.sources.every(([scheme]) => draft.scheme.includes(scheme)) ? sampleEquivalence : null;
-    if (equivalence) for (const [scheme, clause] of equivalence.sources) {
-      const row = items[scheme].findIndex(([clauseNumber]) => clauseNumber === clause);
-      if (row !== -1) items[scheme].splice(row, 1);
-    }
-    state.audit.checklist = { scheme: [...draft.scheme], items, equivalence, version: (state.audit.checklist?.version || 0) + 1 };
-    return commit("Checklist contoh tersedia.");
+  if (!state.finalized || !canOpen("internal-follow")) return;
+  if (action === "internal-status-pdf") {
+    const sheet = state.audit.lkpk.finalSheet;
+    const statuses = activeInternalFindings().map(item => [auditIdentifier() + "-" + item.id, treatmentLabels[treatmentFor(item.id).status][0]]);
+    const filename = "Tindak-Lanjut-" + auditIdentifier() + ".pdf";
+    if (sheet) return downloadPreviewBlob(filename, makeLkpkPdf({ ...sheet, followUp: statuses }));
+    return downloadSamplePDF(filename, "Status tindak lanjut IMS", [currentAuditMeta(), ...statuses.map(row => row.join(" | "))]);
   }
-  if (action === "new-finding" && phase === "fieldwork" && ["internal", "auditor"].includes(role)) return newInternalFinding();
-  if (action === "start-closing" && role === "internal" && phase === "fieldwork") return advanceAudit("closing", "Rekap closing siap ditinjau.", "closing");
-  if (action === "corporate-confirm" && role === "corporate" && phase === "corporate")
-    return openDialog("Sahkan audit internal?", "Pengesahan menutup audit dan hasil verifikasi.", "", "Konfirmasi pengesahan", () => {
-      state.audit.approval = accounts[role].name;
-      advanceAudit("closed", "Audit disahkan oleh MR Korporat.");
-    });
-  if (action === "corporate-batch" && role === "corporate") {
-    const eligible = readySampleApprovals();
-    if (!eligible.length) return;
-    const candidates = `<fieldset class="field"><legend>Audit siap disahkan</legend>${eligible.map(audit => `<label class="check-option"><input type="checkbox" name="audit" value="${audit.id}"> ${audit.id} · ${escapeHTML(audit.unit)}</label>`).join("")}</fieldset>`;
-    return openDialog("Sahkan audit terpilih", "Skenario uji · setiap audit dicatat atas nama MR Korporat.", candidates, "Sahkan audit terpilih", data => {
-      const ids = data.getAll("audit");
-      if (!ids.length) return dialogError("Pilih minimal satu audit.");
-      for (const audit of state.samples.otherApprovals) if (!audit.signer && ids.includes(audit.id)) audit.signer = accounts[role].name;
-      if (phase === "corporate" && ids.includes("AUD-2026-042")) {
-        state.audit.approval = accounts[role].name;
-        return advanceAudit("closed", "Audit terpilih disahkan.");
-      }
-      commit("Audit contoh terpilih disahkan.");
-    });
-  }
-  const finding = activeInternalFindings().find(item => item.id === id);
+  const [findingId, evidenceIndex] = (id || "").split(":");
+  const finding = activeInternalFindings().find(item => item.id === findingId);
   if (!finding) return;
-  if (action === "internal-handoff" && screen === "internal-follow" && phase === "followup" && state.finalized) {
-    const recipient = sampleFollowUpRecipient(finding, treatmentFor(id).status);
-    if (recipient) enterAccount(recipient, "internal-follow", id);
-    return;
+  const follow = treatmentFor(finding.id);
+  if (action === "internal-evidence") return downloadAuditEvidence(follow.files?.[Number(evidenceIndex)]);
+  if (action === "internal-history") {
+    const history = follow.history.map(item => `<li><strong>Versi ${item.version} · ${escapeHTML(item.event)}</strong><span>${escapeHTML(roles[item.role] || item.role)}${item.at ? " · " + localeAuditTime(item.at) : ""}${item.note ? " · " + escapeHTML(item.note) : ""}${item.evidence ? " · " + escapeHTML(item.evidence) : ""}</span></li>`).join("");
+    return openDialog("Riwayat verifikasi", escapeHTML(finding.title), `<ul class="plain-list">${history}</ul>`, "", () => {});
   }
-  if (action === "internal-history" && canOpen("internal-follow")) {
-    const history = treatmentFor(id).history;
-    const entries = history.map(item => `<article class="dash-item"><div><h3>Versi ${item.version} · ${escapeHTML(item.event || "Dikembalikan untuk perbaikan")}</h3><p class="meta">${escapeHTML(roles[item.role] || item.role)}</p>${item.note ? `<p>${escapeHTML(item.note)}</p>` : ""}${item.snapshot ? facts(treatmentDetails(finding, item.snapshot)) : ""}</div></article>`).join("");
-    return openDialog(`Riwayat pengajuan ${id}`, escapeHTML(finding.title), entries, "Tutup", () => {});
-  }
-  if (action === "deadline-edit" && role === "admin" && phase !== "closed") {
-    return openDialog("Ubah tenggat temuan", `Temuan ${finding.id} · tenggat saat ini ${escapeHTML(finding.due)}`,
-      textField("due", "Tenggat baru", finding.dueDate || draft.date, "date") + textarea("reason", "Alasan perubahan"), "Simpan tenggat", data => {
-        const before = finding.due;
-        finding.dueDate = data.get("due");
-        finding.due = displayDate(finding.dueDate);
-        state.audit.dueHistory.unshift({ id, before, after: finding.due, reason: data.get("reason").trim() });
-        commit("Tenggat diperbarui pada temuan dan LKPK.");
-      });
-  }
-  if (phase !== "followup") return;
-  const f = treatmentFor(id);
-  if (action === "internal-submit" && role === "auditee" && ["todo", "unitRevision", "auditorRevision"].includes(f.status)) return submitTreatment(finding);
-  const isMR = role === "reviewerUnit" && f.status === "unit";
-  const isAuditor = assignedAuditor(finding) === role && f.status === "verification";
-  if (!isMR && !isAuditor) return;
-  if (action === "internal-return") return openDialog("Minta perbaikan", "Auditee akan menerima kembali pengajuan ini.",
-    textarea("note", "Catatan perbaikan"), "Kirim ke Auditee", data => {
-      f.status = isMR ? "unitRevision" : "auditorRevision";
-      f.note = data.get("note").trim();
-      focusedFollowUp = id;
-      f.history.push({ role, note: f.note, version: f.version, event: "Dikembalikan untuk perbaikan" });
-      commit("Pengajuan dikembalikan ke Auditee.");
+  if (followUpOwner(finding, follow.status) !== role) return;
+  if (action === "internal-submit" && role === "auditee") return submitTreatment(finding);
+  if (role === "auditee") return;
+  if (action === "internal-return") {
+    return openDialog("Kembalikan bukti", escapeHTML(finding.title), textarea("note", "Alasan pengembalian"), "Kembalikan ke Auditee", data => {
+      const reason = data.get("note").trim();
+      if (!reason) return dialogError("Isi alasan pengembalian.");
+      follow.status = "auditorRevision";
+      follow.note = reason;
+      follow.history.push({ role, version: follow.version, event: "Bukti dikembalikan", note: reason, at: new Date().toISOString() });
+      auditNotice(["auditee"], "Bukti dikembalikan", finding.title);
+      commit("Bukti dikembalikan ke PIC Auditee.");
     });
-  if (action === "internal-confirm") return openDialog(isMR ? "Setujui tindak lanjut?" : "Verifikasi temuan?", `Temuan ${id} · pengajuan versi ${f.version}`, "",
-    isMR ? "Setujui & teruskan" : "Konfirmasi verifikasi", () => {
-      f.status = isMR ? "verification" : "verified";
-      focusedFollowUp = id;
-      f.history.push({ role, version: f.version, event: isMR ? "Disetujui MR Unit" : "Diverifikasi auditor" });
-      if (!isMR && activeInternalFindings().every(item => treatmentFor(item.id).status === "verified")) return advanceAudit("corporate", "Semua temuan terverifikasi. Audit siap disahkan.");
-      commit(isMR ? "Pengajuan diteruskan ke Auditor internal." : "Temuan terverifikasi.");
+  }
+  if (action === "internal-confirm") {
+    return openDialog("Verifikasi bukti", escapeHTML(finding.title), "", "Konfirmasi verifikasi", () => {
+      const first = follow.status === "verification";
+      follow.status = first ? "leadVerification" : "verified";
+      follow.history.push({ role, version: follow.version, event: first ? "Diverifikasi Auditor" : "Diverifikasi Lead Auditor", at: new Date().toISOString() });
+      if (first) {
+        auditNotice(["internal"], "Verifikasi Lead Auditor menunggu", finding.title);
+        return commit("Bukti diteruskan ke Lead Auditor.");
+      }
+      return closeAuditWhenVerified("Temuan " + finding.id + " terverifikasi.");
     });
+  }
 }
+

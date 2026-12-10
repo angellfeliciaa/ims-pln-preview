@@ -314,3 +314,13 @@ dialog::backdrop { background: rgb(10 35 48 / 53%); }
   .print-copy h1 { margin: .5rem 0; }
   .print-copy .document-copy { white-space: pre-wrap; padding-top: 1rem; }
 }
+.week-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(51px, 1fr));
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.week-grid .badge {
+  justify-content: center;
+}

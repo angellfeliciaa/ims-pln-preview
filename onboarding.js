@@ -8,17 +8,16 @@ const tourCopy = document.getElementById("tour-copy");
 const tourProgress = document.getElementById("tour-progress");
 const tourNext = onboarding.querySelector("[data-tour=next]");
 const tourBack = onboarding.querySelector("[data-tour=back]");
-const tourKey = "pln-ims-onboarding-v1:";
+const tourKey = "pln-ims-onboarding-srs-v03:";
 const completedTours = new Set();
 const tourLength = 3;
 let tourRun = null;
 
 const stepForAction = {
-  "plan-edit": 0, "plan-send": 1, "plan-confirm": 0, "audit-start": 1,
-  "new-finding": 1, "start-closing": 2, lkpk: 2, finalize: 2,
+  "plan-edit": 0, "plan-letters": 1, "plan-send": 1, "audit-start": 0,
+  "new-finding": 1, "start-closing": 1, "lkpk-share": 1, "lkpk-inputs": 1, "lkpk-agree": 2, "lkpk-approve": 2,
   "internal-submit": 1, "internal-confirm": 2, "internal-return": 2,
-  "corporate-confirm": 2, "deadline-edit": 2, record: 0, followup: 1,
-  sufficient: 1, "request-changes": 1, approve: 2, upload: 1,
+  "sample-deadline-rule": 1, "external-record": 0, "external-finish": 1, upload: 1,
   "doc-create": 0, "doc-edit": 0, "doc-submit": 1, "doc-review": 2,
   "doc-return": 2, "doc-approve": 2, "doc-publish": 1
 };
@@ -59,7 +58,11 @@ function showTourStep() {
   const { step, task } = tourRun;
   const last = step === tourLength - 1;
   const route = last ? selectTourRoute(task) : "dashboard";
-  if (screen !== route) go(route, last ? task?.findingId : undefined);
+  if (screen !== route) {
+    if (last && task?.unitId) openAuditUnit(task.unitId, route, task.findingId);
+    else if (last && task?.externalId) openExternalUnit(task.externalId);
+    else go(route, last ? task?.findingId : undefined);
+  }
 
   let target;
   if (step === 0) {
@@ -73,13 +76,13 @@ function showTourStep() {
       : "Pekerjaan akan muncul di bagian ini saat ada penugasan untuk akun Anda.";
     target = page.querySelector(".task-item .task-end") ?? page.querySelector(".dashboard .panel-head");
   } else {
-    const available = role === "admin" ? page.querySelector("[data-action=deadline-edit]") : task?.status === "action" ?
+    const available = role === "admin" ? page.querySelector("[data-action=sample-deadline-rule]") : task?.status === "action" ?
       page.querySelector(".actionbar .primary, .workspace-content .primary, .workspace-content [data-action=upload]") : null;
     const label = available?.textContent.trim();
     const index = available ? stepForAction[available.dataset.action] : undefined;
     tourTitle.textContent = label ? `Gunakan “${label}” saat siap` : "Lihat status di layar pekerjaan";
-    tourCopy.textContent = guides[role].steps[index]?.[1] ||
-      task?.instruction || guides[role].scope;
+    const guide = guides[role] || guides.external;
+    tourCopy.textContent = guide.steps[index]?.[1] || task?.instruction || guide.scope;
     target = available || page.querySelector(".note, .heading .badge, .heading");
   }
 

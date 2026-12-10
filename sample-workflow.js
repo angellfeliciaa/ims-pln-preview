@@ -1,60 +1,41 @@
 "use strict";
 
 const simulation = "Skenario uji · data contoh";
-const sampleBriefings = [
-  ["notice", "SMT Unit", "Terima jadwal dan beri tahu auditee"],
-  ["support", "Lead Auditor", "Tinjau rencana dan minta data pendukung"],
-  ["brief", "Lead Auditor", "Catat pembekalan auditor"]
-];
-const annualSchedule = [
-  ["2026-08-10", "Unit Pembangkit B", "ISO 14001", "Audit internal"],
-  ["2026-09-21", "Unit Pembangkit A", "ISO 9001", "Audit eksternal"],
-  ["2026-11-16", "Head Office", "ISO 45001", "Audit internal"]
-];
+
 
 function sampleSettings() {
-  return {
-    externalAccess: true, externalValidation: false, questionAdditions: [], reminders: [], digests: [],
-    deadlineRule: { calendar: "calendar", major: 21, minor: 21, observation: 21, includeObservation: true },
-    otherApprovals: [{ id: "AUD-2026-038", unit: "Unit Pembangkit B", count: 2 }, { id: "AUD-2026-040", unit: "Head Office", count: 4 }]
-  };
+  return { externalAccess: true, questionAdditions: [], notices: [], deadlineAsOf: "",
+    deadlineRule: { calendar: "calendar", major: 21, minor: 21 } };
 }
 
 function sampleAdmin() {
-  const s = state.samples;
-  return `${header("Akses akun eksternal", "Kelola penugasan akun lembaga sertifikasi pada audit contoh.", badge(simulation))}
-    <div class="stack">${panel("Penugasan EXT-2026-012", `<div class="panel-body">${facts([["Petugas", "Satria Mahendra"], ["Akun", accounts.external.email], ["Akses", s.externalAccess ? "Aktif untuk audit ini" : "Dicabut"], ["Metode", "Akun undangan contoh"]], "inline")}
-      ${button(s.externalAccess ? "Cabut akses audit" : "Aktifkan undangan contoh", "sample-access", s.externalAccess ? "" : "primary")}</div>`)}
-    ${panel("Validasi akhir eksternal · FR EK07", `<div class="panel-body"><p>${s.externalValidation ? "Skenario validasi tambahan aktif untuk pengajuan berikutnya." : "Persetujuan Auditor Eksternal langsung memvalidasi temuan."}</p>
-      ${button(s.externalValidation ? "Gunakan persetujuan langsung" : "Coba validasi tambahan", "sample-ek07")}</div>`, "Opsi uji untuk dikonfirmasi PLN")}</div>`;
+  const rows = state.externalAudits.map(row => `<article class="dash-item"><div><h3>${escapeHTML(row.id + " · " + row.body)}</h3>
+    <p class="meta">${escapeHTML(externalTeam(row).map(actor => accounts[actor].name).join(", "))}</p>
+    <p class="meta">${escapeHTML(row.access ? [row.accessFrom || "Sejak ditetapkan", row.accessUntil || "Berakhir saat dicabut"].join(" · ") : "Akses dicabut")}</p></div>
+    ${actionLink("Atur penugasan", "sample-access", row.id, "small")}</article>`).join("");
+  return header("Akses auditor eksternal", "Akun contoh untuk masing-masing lembaga dan Audit Unit.", badge(simulation)) +
+    panel("Penugasan", rows, "Akses produksi menggunakan akun AD dari ITD dan VPN PLN IP");
 }
 
 function sampleNoticeView() {
-  const noticeItems = state.samples.reminders.filter(item => item.role === role);
-  if (role === "corporate") {
-    const rows = state.samples.digests.slice().reverse().map(digest => `<article class="dash-item"><div><h3>Ringkasan pengesahan · ${displayDate(digest.date)}</h3><p class="meta">${digest.audits.length} audit siap disahkan saat ringkasan dibuat</p><ul class="plain-list">${digest.audits.map(audit => `<li><strong>${escapeHTML(audit.id)}</strong><span>${escapeHTML(audit.unit)} · ${audit.count} terverifikasi</span></li>`).join("") || "<li>Belum ada audit siap disahkan.</li>"}</ul></div>${digest.read ? badge("Dibaca") : actionLink("Tandai dibaca", "sample-digest-read", digest.id, "small")}</article>`).join("");
-    return `${header("Notifikasi MR Korporat", "Kotak masuk contoh untuk ringkasan pengesahan berkala.", badge(simulation))}
-      ${panel("Ringkasan pengesahan", rows || '<div class="panel-body"><p>Belum ada ringkasan. Jalankan simulasi dari halaman Pengesahan Audit.</p></div>')}
-      ${actions("Ringkasan mencatat kondisi antrean pada tanggal simulasi.", button("Buka pengesahan", "corporate-review", "primary"))}`;
-  }
-  return `${header("Notifikasi tugas", "Pemberitahuan yang dibuat pada skenario pengujian lokal.")}
-    ${panel("Pengingat tenggat", noticeItems.length ? noticeItems.map(item => `<article class="dash-item"><div><h3>Temuan ${escapeHTML(item.id)} melewati tenggat</h3><p class="meta">${escapeHTML(item.title)} · ${displayDate(item.dueDate)}</p></div>${badge(`Uji ${displayDate(item.date)}`, "warning")}</article>`).join("") : '<div class="panel-body"><p>Belum ada pengingat untuk peran Anda.</p></div>')}`;
-}
-
-function readySampleApprovals() {
-  const audits = state.samples.otherApprovals.filter(audit => !audit.signer);
-  if (state.audit.phase === "corporate") audits.push({ id: "AUD-2026-042", unit: state.audit.draft.unit, count: activeInternalFindings().length });
-  return audits;
+  const notices = state.samples.notices.filter(notice => notice.recipients.includes(role));
+  const rows = notices.map(notice => `<article class="dash-item"><div><h3>${escapeHTML(notice.title)}</h3><p>${escapeHTML(notice.detail)}</p><p class="meta">${localeAuditTime(notice.at)}${notice.email ? " · Email tautan LKPK (simulasi)" : ""}</p></div></article>`).join("");
+  return `${header("Notifikasi tugas", "Pemberitahuan audit untuk peran Anda", badge(simulation))}
+    ${panel("Kotak masuk", rows || '<div class="panel-body">Belum ada notifikasi.</div>')}`;
 }
 
 function sampleGuide() {
   const groups = [
-    ["Perencanaan sampai LKPK", [["planner", "Susun rencana dan ubah sesi"], ["internal", "Tinjau dan teruskan rencana"], ["corporate", "Setujui paket perencanaan"], ["smt", "Konfirmasi persiapan unit"], ["internal", "Uji AMS, siapkan checklist, lalu mulai audit dan closing"], ["reviewerUnit", "Terima hasil closing"], ["internal", "Tandatangani dan terbitkan LKPK contoh"]]],
-    ["Tindak lanjut dan pengesahan", [["auditee", "Kirim tindakan dan bukti"], ["reviewerUnit", "Setujui atau kembalikan pengajuan"], ["auditor", "Verifikasi temuan yang ditugaskan"], ["internal", "Verifikasi temuan milik Lead Auditor"], ["corporate", "Coba ringkasan berkala, kotak masuk dan pengesahan beberapa audit"]]],
-    ["Audit eksternal dan repository", [["admin", "Uji akses dan pilih skenario FR EK07"], ["external", "Catat hasil audit"], ["auditee", "Lengkapi tindak lanjut dan isian FD FD contoh"], ["examiner", "Periksa bukti dan jalankan validasi jika dipilih"], ["external", "Setujui tindak lanjut"], ["documents", "Unggah report dan LKPK, lalu buka riwayatnya"]]],
-    ["Bank pertanyaan, tenggat, dan dokumen IMS", [["admin", "Tambah pertanyaan contoh atau uji eskalasi tenggat"], ["controller", "Registrasikan dokumen dan atur distribusi"], ["smt", "Buka dan unduh dokumen yang diterima"]]]
+    ["Perencanaan dan pelaksanaan", [["planner", "Isi Audit Plan, pilih Lead Auditor, masukkan nomor surat AMS, lalu Tetapkan dan Kirim"],
+      ["smt", "Konfirmasi penerimaan jadwal dan unggah data pendukung jika diminta"],
+      ["auditor", "Mulai audit, isi checklist, catat temuan, lalu pilih Pelaksanaan selesai"]]],
+    ["LKPK internal", [["internal", "Lengkapi temuan dan sampaikan hasil"], ["auditee", "Isi kolom wajib dan tanggapi temuan bila perlu"], ["smt", "Setujui hasil dan centang komitmen tindak lanjut"],
+      ["internal", "Catat aksi Membuat"], ["reviewerUnit", "Catat aksi Mengesahkan khusus area unit"], ["corporate", "Gunakan Mengetahui untuk area unit atau Menyetujui untuk area HO"]]],
+    ["Tindak lanjut internal", [["auditee", "Ajukan bukti setelah LKPK terbit"], ["auditor", "Verifikasi bukti atau kembalikan dengan alasan"], ["internal", "Verifikasi akhir hingga status otomatis Closed"]]],
+    ["Audit eksternal", [["planner", "Tetapkan jadwal, pantau hasil dan kelola repository"], ["external", "Catat temuan, finalisasi, lalu sampaikan LKPK"], ["auditee", "Lengkapi isian LKPK"],
+      ["smt", "Setujui hasil dan komitmen"], ["external", "Catat aksi Membuat"], ["reviewerUnit", "Sahkan LKPK eksternal"], ["corporate", "Lihat notifikasi LKPK terbit"]]]
   ];
-  return `${header("Panduan skenario uji", "Akun contoh berbagi data tersimpan pada browser ini. Pilih akun untuk melanjutkan tugas pada peran berikutnya.", badge(simulation))}
+  return `${header("Panduan skenario uji", "Gunakan akun contoh setiap peran untuk melanjutkan proses di browser ini.", badge(simulation))}
     <div class="stack">${groups.map(([title, items]) => panel(title, items.map(([account, task]) => `<article class="dash-item"><div><h3>${task}</h3><p class="meta">${roles[account]}</p></div>${role === account ? badge("Akun Anda") : actionLink("Pakai akun contoh", "sample-switch", account, "small")}</article>`).join(""))).join("")}</div>`;
 }
 
@@ -65,55 +46,40 @@ function switchSampleAccount(account) {
 }
 
 function sampleAction(action, id) {
-  if (action === "sample-digest" && role === "corporate") {
-    return openDialog("Simulasikan ringkasan mingguan", "Ringkasan contoh dikirim ke kotak masuk MR Korporat di browser ini.",
-      textField("report-date", "Tanggal pengiriman contoh", "2027-01-04", "date"), "Kirim ringkasan", data => {
-        const date = data.get("report-date");
-        if (state.samples.digests.some(digest => digest.date === date)) return dialogError("Ringkasan sudah dikirim untuk tanggal ini. Pilih tanggal uji lain.");
-        state.samples.digests.push({ id: `digest-${date}`, date, audits: readySampleApprovals().map(({ id, unit, count }) => ({ id, unit, count })), read: false });
-        screen = "sample-notices";
-        commit("Ringkasan contoh tersedia di notifikasi MR Korporat.");
-      });
-  }
-  if (action === "sample-digest-read" && role === "corporate") {
-    const digest = state.samples.digests.find(item => item.id === id);
-    if (digest) { digest.read = true; commit(); }
-    return;
-  }
   if (role !== "admin") return;
   if (action === "sample-deadline-rule") {
     const current = state.samples.deadlineRule;
     const inputDays = (name, label) => field(name, label, `<input id="${name}" name="${name}" type="number" min="1" max="365" step="1" value="${current[name]}" required>`);
     const calendar = field("calendar", "Hitung hari", `<select id="calendar" name="calendar"><option value="calendar">Hari kalender</option><option value="workday"${current.calendar === "workday" ? " selected" : ""}>Hari kerja (Senin–Jumat)</option></select>`);
-    return openDialog("Atur tenggat contoh", "Berlaku untuk temuan baru sejak tanggal mulai audit.", calendar + inputDays("major", "Major") + inputDays("minor", "Minor") + inputDays("observation", "Observasi") +
-      `<label class="check-option"><input type="checkbox" name="includeObservation" value="yes"${current.includeObservation ? " checked" : ""}> Observasi memakai tenggat</label>`, "Simpan aturan contoh", data => {
-        state.samples.deadlineRule = { calendar: data.get("calendar"), major: Number(data.get("major")), minor: Number(data.get("minor")), observation: Number(data.get("observation")), includeObservation: data.has("includeObservation") };
-        commit("Aturan contoh akan dipakai untuk temuan baru.");
+    return openDialog("Atur tenggat NC", "Default berlaku untuk temuan baru.", calendar + inputDays("major", "Major") + inputDays("minor", "Minor"), "Simpan aturan", data => {
+      state.samples.deadlineRule = { calendar: data.get("calendar"), major: Number(data.get("major")), minor: Number(data.get("minor")) };
+      commit("Default tenggat NC tersimpan.");
+    });
+  }
+  if (action === "sample-as-of") {
+    return openDialog("Tanggal simulasi", "Tanggal ini digunakan untuk menampilkan status lewat tenggat pada data contoh.",
+      textField("date", "Tanggal pemeriksaan", state.samples.deadlineAsOf || auditToday(), "date"), "Terapkan", data => {
+        state.samples.deadlineAsOf = data.get("date");
+        commit("Tanggal simulasi diterapkan.");
       });
   }
   if (action === "sample-access") {
-    state.samples.externalAccess = !state.samples.externalAccess;
-    return commit(state.samples.externalAccess ? "Akun contoh mendapat akses ke EXT-2026-012." : "Akses akun contoh ke audit telah dicabut.");
-  }
-  if (action === "sample-ek07") {
-    if (state.external.status === "validation") return notify("Selesaikan validasi yang sedang berjalan terlebih dahulu.");
-    state.samples.externalValidation = !state.samples.externalValidation;
-    return commit("Skenario FR EK07 diperbarui.");
-  }
-  if (action === "sample-reminders") {
-    return openDialog("Jalankan simulasi eskalasi", "Asumsi uji · temuan aktif yang lewat tenggat memberi pengingat ke Auditee dan MR Unit.",
-      textField("as-of", "Tanggal pemeriksaan", "2027-01-05", "date"), "Periksa tenggat", data => {
-        if (!state.finalized) return dialogError("Terbitkan LKPK terlebih dahulu agar temuan memiliki tugas tindak lanjut.");
-        const date = data.get("as-of");
-        const overdue = activeInternalFindings().filter(item => item.dueDate && item.dueDate < date && treatmentFor(item.id).status !== "verified");
-        for (const item of overdue) {
-          for (const recipient of ["auditee", "reviewerUnit"]) {
-            const exists = state.samples.reminders.some(n => n.id === item.id && n.role === recipient && n.dueDate === item.dueDate);
-            if (!exists) state.samples.reminders.push({ id: item.id, title: item.title, dueDate: item.dueDate, role: recipient, date });
-          }
-        }
-        commit(overdue.length ? `${overdue.length} temuan lewat tenggat. Pengingat tersedia di akun penerima.` : "Tidak ada temuan lewat tenggat pada tanggal uji.");
-      });
+    const row = state.externalAudits.find(item => item.id === id);
+    if (!row) return;
+    const roster = externalRoster[row.body];
+    const fields = selectValues("lead", "Lead Auditor eksternal", roster.map(actor => [actor, accounts[actor].name]), externalLead(row)) +
+      masterCheckboxes("members", "Anggota tim", roster.map(actor => [actor, accounts[actor].name]), externalTeam(row).slice(1)) +
+      optionalInput("from", "Berlaku mulai", row.accessFrom || "", "date") + optionalInput("until", "Berlaku sampai", row.accessUntil || "", "date") +
+      `<label class="check-option"><input type="checkbox" name="enabled" value="yes"${row.access ? " checked" : ""}> Aktifkan akses</label>`;
+    return openDialog("Atur penugasan akun eksternal", escapeHTML(row.id + " · " + row.body), fields, "Simpan penugasan", data => {
+      const from = data.get("from"), until = data.get("until");
+      if (from && until && from > until) return dialogError("Masa berlaku penugasan tidak valid.");
+      const lead = data.get("lead");
+      if (row.lkpk.stage !== "draft" && lead !== externalLead(row)) return dialogError("Lead Auditor sudah tercatat pada alur persetujuan.");
+      Object.assign(row, { access: data.has("enabled"), accessFrom: from, accessUntil: until, leadActor: lead, members: data.getAll("members").filter(actor => actor !== lead) });
+      state.samples.externalAccess = true;
+      commit("Penugasan akun eksternal diperbarui.");
+    });
   }
 }
 
