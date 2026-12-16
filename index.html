@@ -1,51 +1,13 @@
 <!doctype html>
 <html lang="id">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Workspace Integrated Management System PLN Indonesia Power untuk pengelolaan audit dan dokumen audit.">
-  <title>IMS Workspace · PLN Indonesia Power</title>
-  <link rel="stylesheet" href="styles.css">
-  <script src="sample-workflow.js" defer></script>
-  <script src="agenda-files.js" defer></script>
-  <script src="access-workflow.js" defer></script>
-  <script src="audit-catalog.js" defer></script>
-  <script src="srs-operations.js" defer></script>
-  <script src="lkpk-workflow.js" defer></script>
-  <script src="audit-workflow.js" defer></script>
-  <script src="document-workflow.js" defer></script>
-  <script src="onboarding.js" defer></script>
-  <script src="app.js" defer></script>
-</head>
-<body>
-  <main id="login" tabindex="-1"></main>
-  <a class="skip" id="skip" href="#content" hidden>Lewati ke konten</a>
-  <div class="shell" id="workspace" hidden>
-    <aside class="sidebar" aria-label="Navigasi workspace">
-      <div class="brand-mark"><img class="logo" src="pln-logo.svg" alt="PLN Indonesia Power" width="208" height="45"></div>
-      <button class="button small mobile-navigation" type="button" data-action="toggle-nav" aria-expanded="false" aria-controls="navigation">Menu</button>
-      <div class="workspace"><strong>IMS Workspace</strong></div>
-      <nav id="navigation" aria-label="Menu audit"></nav>
-      <div class="sidebar-footer" id="identity"></div>
-    </aside>
-    <div class="main-shell">
-      <header class="topbar" id="topbar"></header>
-      <main id="content" tabindex="-1"></main>
-    </div>
-  </div>
-  <dialog id="dialog" aria-labelledby="modal-title"></dialog>
-  <dialog id="onboarding" aria-labelledby="tour-title" aria-describedby="tour-copy">
-    <div class="tour-spotlight" aria-hidden="true"></div>
-    <section class="tour-card">
-      <div class="tour-card-top"><p class="tour-progress" id="tour-progress"></p><button type="button" class="button quiet small" data-tour="skip">Lewati</button></div>
-      <h2 id="tour-title" tabindex="-1"></h2>
-      <p id="tour-copy"></p>
-      <div class="tour-controls">
-        <button type="button" class="button small" data-tour="back">Kembali</button>
-        <button type="button" class="button primary small" data-tour="next">Lanjut</button>
-      </div>
-    </section>
-  </dialog>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-</body>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Workspace Integrated Management System PLN Indonesia Power untuk pengelolaan audit dan dokumen audit.">
+    <title>IMS Workspace · PLN Indonesia Power</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>
