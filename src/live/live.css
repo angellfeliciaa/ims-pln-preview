@@ -1,11 +1,50 @@
 .live-stack { display: grid; gap: 1rem; min-width: 0; }
+.live-shell .main-shell { display: flex; flex-direction: column; height: 100dvh; }
+.live-shell #content { flex: 1 1 auto; height: auto; min-height: 0; }
+.workspace-content.live-stack { align-content: start; }
+.workspace-content.live-stack > .heading { margin-bottom: 0; }
 .live-signin > .signin-form { margin-top: 1.25rem; }
 .live-signin > .note, .live-cancel { margin-top: 1rem; }
-.live-filter { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
-.live-filter .field { flex: 1 1 14rem; max-width: 26rem; }
+.live-shell .nav-group-label { display: flex; align-items: center; gap: .65rem; }
+.live-shell .nav-sub { padding-inline-start: 2.5rem; }
+.live-topbar { gap: .55rem 1rem; }
+.live-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .55rem; min-width: 0; color: var(--muted); font-size: .875rem; }
+.live-breadcrumb [aria-current] { color: var(--ink); font-weight: 650; }
+.live-profile { position: relative; margin-inline-start: auto; min-width: 0; max-width: min(55%, 18rem); }
+.live-profile summary, .live-profile-actions button { border: 0; border-radius: .45rem; color: var(--ink); cursor: pointer; }
+.live-profile summary { display: flex; align-items: center; gap: .55rem; padding: .25rem .5rem; list-style: none; }
+.live-profile summary::-webkit-details-marker { display: none; }
+.live-profile summary::after, .live-shortcut::after {
+  content: ''; width: .45rem; height: .45rem; flex: none;
+  border: solid var(--teal); border-width: 0 2px 2px 0;
+}
+.live-profile summary::after { margin-inline-start: .15rem; transform: translateY(-.1rem) rotate(45deg); }
+.live-profile[open] summary::after { transform: translateY(.1rem) rotate(225deg); }
+.live-profile .account-summary { min-width: 0; overflow-wrap: anywhere; }
+.live-profile .account-summary > strong { display: block; }
+.live-profile-actions {
+  position: absolute; z-index: 5; inset: calc(100% + .35rem) 0 auto auto;
+  display: grid; gap: .15rem; width: min(13rem, calc(100vw - 2rem)); padding: .35rem;
+  background: var(--white); border: 1px solid var(--line); border-radius: .65rem; box-shadow: 0 .6rem 1.5rem rgb(9 43 66 / 14%);
+}
+.live-profile-actions button { min-height: 2.75rem; padding: .5rem .75rem; text-align: start; background: var(--white); font-size: .875rem; }
+.live-profile summary:hover, .live-profile[open] summary, .live-profile-actions button:hover { background: var(--tint); }
+.live-shortcuts { display: grid; gap: .75rem; }
+.live-shortcuts h2 { font-size: 1.1rem; font-weight: 650; }
+.live-shortcuts ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.live-shortcut {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto 1fr; align-items: start;
+  gap: .35rem .75rem; width: 100%; height: 100%; padding: 1rem; text-align: start; color: var(--ink);
+  background: var(--white); border: 1px solid var(--line); border-radius: .75rem;
+}
+.live-shortcut strong { font-weight: 650; }
+.live-shortcut span { grid-column: 1; color: var(--muted); font-size: .875rem; line-height: 1.5; }
+.live-shortcut::after { grid-column: 2; grid-row: 1; align-self: center; transform: rotate(-45deg); }
+.live-shortcut:hover { background: var(--tint); border-color: var(--teal); }
+.live-list-head { align-items: center; flex-wrap: wrap; padding-bottom: 1rem; }
+.live-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; flex: 0 1 27rem; min-width: 0; }
+.live-filter :is(input, button) { min-height: 2.65rem; }
 .live-pager { justify-content: space-between; border-top: 1px solid var(--line); }
-.live-account { flex-wrap: wrap; justify-content: flex-end; }
-.live-account .account-summary { min-width: 0; overflow-wrap: anywhere; }
 .live-stack > h1 { font-size: clamp(1.45rem, 2.1vw, 1.75rem); }
 .write-form { width: 100%; max-width: 48rem; padding: 1rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--surface, white); }
 .write-fields { display: grid; gap: .75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -14,7 +53,8 @@
 .write-issues, .write-issue ul { margin: .35rem 0 .5rem; padding-inline-start: 1.2rem; }
 .write-issue { padding: .75rem; border: 1px solid var(--line); border-radius: .5rem; }
 @media (max-width: 720px) {
-  .live-account { justify-content: flex-start; }
-  .live-account .account-summary { flex: 1 0 100%; }
+  .live-shell .main-shell { height: auto; }
+  .live-profile { max-width: 100%; }
+  .live-filter { flex: 1 1 100%; }
   .live-pager { justify-content: flex-start; }
 }

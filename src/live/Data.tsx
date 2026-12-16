@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, ApiError } from '../lib/api';
 import { ErrorMessage } from './ErrorMessage';
 
-export function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="panel"><div className="panel-head"><h2>{title}</h2></div>{children}</section>;
+export function Panel({ title, tools, children }: { title: string; tools?: ReactNode; children: ReactNode }) {
+  return <section className="panel">
+    <div className={tools ? 'panel-head live-list-head' : 'panel-head'}><h2>{title}</h2>{tools}</div>
+    {children}
+  </section>;
 }
 
 export function Data<T>({ path, children, emptyLabel, revision = 0, missing }: {
@@ -40,21 +43,25 @@ export function DataList<T extends { id: string }>({ title, path, filter, childr
 }) {
   const [page, goTo] = useState(1);
   const [query, setQuery] = useState('');
+  const filterId = useId();
   const params = new URLSearchParams({ page: String(page), pageSize: '20' });
   if (filter && query) params.set(filter.name, query);
-  return <Panel title={title}>
-    {filter && <form className="panel-body live-filter" onSubmit={event => {
+  const search = filter?.name === 'q';
+  const filterForm = filter && (
+    <form className="live-filter" role={search ? 'search' : undefined} aria-label={title} onSubmit={event => {
       event.preventDefault();
       const value = new FormData(event.currentTarget).get('filter');
       setQuery(String(value ?? '').trim());
       goTo(1);
     }}>
       <div className="field">
-        <label htmlFor="live-filter">{filter.label}</label>
-        <input name="filter" id="live-filter" type={filter.name === 'year' ? 'number' : 'search'} />
+        <label htmlFor={filterId} className={search ? 'sr-only' : undefined}>{filter.label}</label>
+        <input name="filter" id={filterId} type={search ? 'search' : 'number'} placeholder={search ? filter.label : undefined} />
       </div>
-      <button className="button">Terapkan</button>
-    </form>}
+      <button type="submit" className="button">{search ? 'Cari' : 'Terapkan'}</button>
+    </form>
+  );
+  return <Panel title={title} tools={filterForm}>
     <Data<Page<T>> path={path + '?' + params}>
       {result => <>
         {result.items.length ? result.items.map(item => <article className="dash-item" key={item.id}>{children(item)}</article>) :
