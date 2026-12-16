@@ -1,0 +1,20 @@
+.live-stack { display: grid; gap: 1rem; min-width: 0; }
+.live-signin > .signin-form { margin-top: 1.25rem; }
+.live-signin > .note, .live-cancel { margin-top: 1rem; }
+.live-filter { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.live-filter .field { flex: 1 1 14rem; max-width: 26rem; }
+.live-pager { justify-content: space-between; border-top: 1px solid var(--line); }
+.live-account { flex-wrap: wrap; justify-content: flex-end; }
+.live-account .account-summary { min-width: 0; overflow-wrap: anywhere; }
+.live-stack > h1 { font-size: clamp(1.45rem, 2.1vw, 1.75rem); }
+.write-form { width: 100%; max-width: 48rem; padding: 1rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--surface, white); }
+.write-fields { display: grid; gap: .75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.write-fields legend { padding: 0 0 .65rem; font-weight: 700; }
+.write-fields select[multiple] { min-height: 6rem; background-image: none; padding-right: .65rem !important; }
+.write-issues, .write-issue ul { margin: .35rem 0 .5rem; padding-inline-start: 1.2rem; }
+.write-issue { padding: .75rem; border: 1px solid var(--line); border-radius: .5rem; }
+@media (max-width: 720px) {
+  .live-account { justify-content: flex-start; }
+  .live-account .account-summary { flex: 1 0 100%; }
+  .live-pager { justify-content: flex-start; }
+}
