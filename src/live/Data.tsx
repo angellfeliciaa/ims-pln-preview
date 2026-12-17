@@ -38,8 +38,8 @@ export function Data<T>({ path, children, emptyLabel, revision = 0, missing }: {
 export interface Page<T> { items: T[]; page: number; pageSize: number; total: number }
 type Filter = { name: 'q' | 'year'; label: string };
 
-export function DataList<T extends { id: string }>({ title, path, filter, revision, children }: {
-  title: string; path: string; filter?: Filter; revision?: number; children: (item: T) => ReactNode;
+export function DataList<T extends { id: string }>({ title, path, filter, revision, empty, children }: {
+  title: string; path: string; filter?: Filter; revision?: number; empty?: ReactNode; children: (item: T) => ReactNode;
 }) {
   const [page, goTo] = useState(1);
   const [query, setQuery] = useState('');
@@ -48,7 +48,7 @@ export function DataList<T extends { id: string }>({ title, path, filter, revisi
   if (filter && query) params.set(filter.name, query);
   const search = filter?.name === 'q';
   const filterForm = filter && (
-    <form className="live-filter" role={search ? 'search' : undefined} aria-label={title} onSubmit={event => {
+    <form className={'live-filter' + (search ? '' : ' live-filter-year')} role={search ? 'search' : undefined} aria-label={title} onSubmit={event => {
       event.preventDefault();
       const value = new FormData(event.currentTarget).get('filter');
       setQuery(String(value ?? '').trim());
@@ -64,13 +64,14 @@ export function DataList<T extends { id: string }>({ title, path, filter, revisi
   return <Panel title={title} tools={filterForm}>
     <Data<Page<T>> path={path + '?' + params} revision={revision}>
       {result => <>
-        {result.items.length ? result.items.map(item => <article className="dash-item" key={item.id}>{children(item)}</article>) :
-          <p className="panel-body meta">{query ? 'Tidak ada data yang cocok dengan filter.' : 'Belum ada data dalam cakupan akses Anda.'}</p>}
-        <div className="panel-body actions live-pager">
+        {result.items.length > 0 ? result.items.map(item => <article className="dash-item" key={item.id}>{children(item)}</article>) :
+          !query && empty ? empty : <p className="panel-body meta">
+            {query ? 'Tidak ada data yang cocok dengan filter.' : 'Belum ada data dalam cakupan akses Anda.'}</p>}
+        {result.total > 0 && <div className="panel-body actions live-pager">
           <button className="button small" disabled={page <= 1} onClick={() => goTo(page - 1)}>Sebelumnya</button>
           <span className="meta">Halaman {result.page} · {result.total} data</span>
           <button className="button small" disabled={page * result.pageSize >= result.total} onClick={() => goTo(page + 1)}>Berikutnya</button>
-        </div>
+        </div>}
       </>}
     </Data>
   </Panel>;

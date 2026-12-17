@@ -66,11 +66,20 @@ export function Programs({ open, principal }: { open: (id: string) => void; prin
   </>;
 }
 
-export function AuditUnits({ open, program }: { open: (id: string) => void; program?: string }) {
+export function AuditUnits({ open, program, openPrograms }: {
+  open: (id: string) => void; program?: string; openPrograms?: () => void;
+}) {
   return <>
     {!program && <h1>Audit Unit</h1>}
     <DataList<AuditUnit> title="Daftar Audit Unit" path={program ? '/programs/' + resource(program) + '/audit-units' : '/audit-units'}
-      filter={program ? undefined : { name: 'year', label: 'Tahun audit' }}>
+      filter={program ? undefined : { name: 'year', label: 'Tahun audit' }}
+      empty={<div className="panel-body live-stack">
+        <p className="meta">{program ? 'Belum ada Audit Unit di program ini.' : 'Belum ada Audit Unit dalam cakupan akses Anda.'}</p>
+        {openPrograms && <>
+          <p className="meta">Tambahkan Audit Unit dan jadwal dari halaman detail program.</p>
+          <div><button type="button" className="button small" onClick={openPrograms}>Buka Program Audit</button></div>
+        </>}
+      </div>}>
       {row => <>
         <div><h3>{row.unitName}</h3><p className="meta">{row.unitCode} · {row.programNumber} · {schedule(row)}</p></div>
         <div className="actions">{badge(row.status)}<button className="button small" onClick={() => open(row.id)}>Buka Audit Unit</button></div>

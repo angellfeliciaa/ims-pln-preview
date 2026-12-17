@@ -1,7 +1,7 @@
 .live-stack { display: grid; gap: 1rem; min-width: 0; }
 .live-shell .main-shell { display: flex; flex-direction: column; height: 100dvh; }
 .live-shell #content { flex: 1 1 auto; height: auto; min-height: 0; }
-.workspace-content.live-stack { align-content: start; }
+.workspace-content.live-stack { align-content: start; grid-auto-rows: max-content; }
 .workspace-content.live-stack > .heading { margin-bottom: 0; }
 .live-signin > .signin-form { margin-top: 1.25rem; }
 .live-signin > .note, .live-cancel { margin-top: 1rem; }
@@ -43,6 +43,7 @@
 .live-shortcut:hover { background: var(--tint); border-color: var(--teal); }
 .live-list-head { align-items: center; flex-wrap: wrap; padding-bottom: 1rem; }
 .live-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; flex: 0 1 27rem; min-width: 0; }
+.live-filter-year { flex-basis: 16rem; }
 .live-filter :is(input, button) { min-height: 2.65rem; }
 .live-pager { justify-content: space-between; border-top: 1px solid var(--line); }
 .account-row-actions { justify-content: flex-end; }

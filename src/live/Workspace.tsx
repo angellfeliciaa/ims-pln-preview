@@ -169,7 +169,8 @@ export function LiveWorkspace({ principal, logout, changePassword }: {
               </> : view.type === 'programs' ? <Programs principal={principal} open={id => go({ type: 'program', id })} /> :
               view.type === 'program' ? <ProgramDetail key={view.id} id={view.id} principal={principal}
                 back={() => go({ type: 'programs' })} openUnit={id => go({ type: 'unit', id, programId: view.id })} /> :
-              view.type === 'units' ? <AuditUnits open={id => go({ type: 'unit', id })} /> :
+              view.type === 'units' ? <AuditUnits open={id => go({ type: 'unit', id })}
+                openPrograms={can(principal, 'PROGRAM', 'write') ? () => go({ type: 'programs' }) : undefined} /> :
               view.type === 'unit' ? <AuditUnitDetail key={view.id} id={view.id} principal={principal}
                 back={() => go(view.programId ? { type: 'program', id: view.programId } : { type: 'units' })} /> :
               view.type === 'standards' ? <>

@@ -94,8 +94,8 @@ function Options({ items, previous = [] }: { items: Option[]; previous?: Option[
     <option value={item.id} key={item.id}>{item.label}</option>);
 }
 
-export function CatalogSelect({ path, name, label, required, multiple, previous = [] }: {
-  path: string; name: string; label: string; required?: boolean; multiple?: boolean; previous?: Option[];
+export function CatalogSelect({ path, name, label, required, multiple, previous = [], emptyMessage }: {
+  path: string; name: string; label: string; required?: boolean; multiple?: boolean; previous?: Option[]; emptyMessage?: string;
 }) {
   const { items, error } = useCatalog(path);
   if (!items) return <div className="field">
@@ -109,6 +109,7 @@ export function CatalogSelect({ path, name, label, required, multiple, previous 
       {!multiple && <option value="">{required ? 'Pilih ' + label.toLowerCase() : 'Belum dipilih'}</option>}
       <Options items={items} previous={previous} />
     </select>
+    {emptyMessage && !items.length && !previous.length && <small className="meta">{emptyMessage}</small>}
     {multiple && <small className="meta">Desktop · tahan Ctrl atau ⌘ untuk memilih lebih dari satu.</small>}
   </label>;
 }
@@ -216,7 +217,8 @@ export function AuditUnitForm({ program, unit, close, saved }: {
   }}>
     <legend>{create ? 'Tambah Audit Unit' : reschedule ? 'Jadwalkan ulang Audit Unit' : 'Ubah jadwal Audit Unit'}</legend>
     {create && <>
-      <CatalogSelect path="/units" name="unitId" label="Unit" required />
+      <CatalogSelect path="/units" name="unitId" label="Unit" required
+        emptyMessage="Belum ada Unit aktif. Hubungi Admin Sistem untuk menyiapkan Master Unit sebelum menyimpan jadwal." />
       <CatalogSelect path="/standards" name="standardIds" label="Standar audit" multiple required />
       <CatalogSelect path="/cycle-types" name="cycleTypeId" label="Jenis siklus" />
       <label className="field"><strong>Cakupan persetujuan LKPK</strong><select name="approvalArea">
