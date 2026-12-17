@@ -48,13 +48,14 @@ const statuses: Record<string, string> = {
   LKPK_FINALIZATION: 'Finalisasi LKPK', NEEDS_REVISION: 'Perlu revisi', FOLLOW_UP: 'Tindak lanjut',
   CANCELLED: 'Dibatalkan', POSTPONED: 'Ditunda', CLOSED: 'Selesai',
 };
-const badge = (status: string) => <span className="badge">{statuses[status] || status}</span>;
+export const auditStatusLabel = (status: string) => statuses[status] || status;
+const badge = (status: string) => <span className="badge">{auditStatusLabel(status)}</span>;
 const resource = (id: string) => encodeURIComponent(id);
 
-export function Programs({ open, principal }: { open: (id: string) => void; principal: Principal }) {
+export function Programs({ open, principal, createDraft }: { open: (id: string) => void; principal: Principal; createDraft?: boolean }) {
   return <>
     <h1>Program Audit</h1>
-    {can(principal, 'PROGRAM', 'write') && <Editor label="Buat Program Draf">
+    {can(principal, 'PROGRAM', 'write') && <Editor label="Buat Program Draf" initialOpen={createDraft}>
       {close => <Panel title="Perencanaan program"><div className="panel-body"><ProgramForm close={close} saved={open} /></div></Panel>}
     </Editor>}
     <DataList<Program> title="Daftar program" path="/programs" filter={{ name: 'q', label: 'Cari nomor atau nama program' }}>

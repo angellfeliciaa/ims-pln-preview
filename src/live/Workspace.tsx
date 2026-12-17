@@ -8,10 +8,12 @@ import { Data, DataList, Panel } from './Data';
 import { AuditUnitDetail, AuditUnits, ProgramDetail, Programs } from './Audit';
 import { Accounts } from './Accounts';
 import type { Role } from './Accounts';
+import { PlanningDashboard } from './Dashboard';
 
 type Section = 'programs' | 'units' | 'standards' | 'users' | 'roles';
 type View =
-  | { type: 'home' | Section }
+  | { type: 'home' | Exclude<Section, 'programs'> }
+  | { type: 'programs'; createDraft?: boolean }
   | { type: 'program'; id: string }
   | { type: 'unit'; id: string; programId?: string };
 
@@ -74,6 +76,9 @@ export function LiveWorkspace({ principal, logout, changePassword }: {
   const allowed = section === 'home' || Boolean(currentItem);
   const title = !allowed ? 'Akses terbatas' : view.type === 'program' ? 'Detail Program Audit' :
     view.type === 'unit' ? 'Detail Audit Unit' : currentItem?.label ?? 'Dasbor';
+  const showPlanningDashboard = view.type === 'home'
+    && can(principal, 'DASHBOARD') && can(principal, 'PROGRAM') && can(principal, 'PROGRAM', 'write');
+  const breadcrumbGroup = showPlanningDashboard ? 'IMS Workspace' : currentGroup?.label;
 
   function toggleGroup(id: string, open: boolean) {
     setCollapsedGroups(current => {
@@ -128,7 +133,7 @@ export function LiveWorkspace({ principal, logout, changePassword }: {
       <div className="main-shell">
         <header className="topbar live-topbar">
           <nav className="live-breadcrumb" aria-label="Posisi halaman">
-            {currentGroup && <><span>{currentGroup.label}</span><span aria-hidden="true">/</span></>}
+            {breadcrumbGroup && <><span>{breadcrumbGroup}</span><span aria-hidden="true">/</span></>}
             <span aria-current="page">{title}</span>
           </nav>
           <details className="live-profile" ref={profile}
@@ -154,6 +159,12 @@ export function LiveWorkspace({ principal, logout, changePassword }: {
         <main id="content" tabIndex={-1} ref={content}>
           <div className="workspace-content live-stack" key={view.type}>
             {!allowed ? <p className="note" role="alert">Akses ke halaman ini tidak tersedia.</p> :
+              showPlanningDashboard ? <PlanningDashboard
+                createProgram={() => go({ type: 'programs', createDraft: true })}
+                showPrograms={() => go({ type: 'programs' })}
+                showUnits={() => go({ type: 'units' })}
+                openProgram={id => go({ type: 'program', id })}
+                openUnit={id => go({ type: 'unit', id })} /> :
               view.type === 'home' ? <>
                 <div className="heading"><div><h1>Dasbor</h1><p>Selamat datang, {principal.fullName}.</p></div></div>
                 <section className="live-shortcuts" aria-labelledby="shortcut-title">
@@ -166,7 +177,8 @@ export function LiveWorkspace({ principal, logout, changePassword }: {
                     </button>
                   </li>)}</ul> : <p className="note">Belum ada menu yang tersedia untuk akses akun ini.</p>}
                 </section>
-              </> : view.type === 'programs' ? <Programs principal={principal} open={id => go({ type: 'program', id })} /> :
+              </> : view.type === 'programs' ? <Programs key={view.createDraft ? 'draft' : 'list'} principal={principal}
+                createDraft={view.createDraft} open={id => go({ type: 'program', id })} /> :
               view.type === 'program' ? <ProgramDetail key={view.id} id={view.id} principal={principal}
                 back={() => go({ type: 'programs' })} openUnit={id => go({ type: 'unit', id, programId: view.id })} /> :
               view.type === 'units' ? <AuditUnits open={id => go({ type: 'unit', id })}

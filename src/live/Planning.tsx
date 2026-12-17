@@ -10,8 +10,10 @@ const choices = (data: FormData, key: string) => data.getAll(key).map(String).fi
 const invalid = (message: string) => new ApiError(400, 'VALIDATION_FAILED', message);
 const idPart = (value: string) => encodeURIComponent(value);
 
-export function Editor({ label, children }: { label: string; children: (close: () => void) => ReactNode }) {
-  const [open, setOpen] = useState(false);
+export function Editor({ label, children, initialOpen = false }: {
+  label: string; children: (close: () => void) => ReactNode; initialOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(initialOpen);
   return open ? children(() => setOpen(false)) :
     <div><button className="button small" type="button" onClick={() => setOpen(true)}>{label}</button></div>;
 }
