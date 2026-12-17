@@ -38,8 +38,8 @@ export function Data<T>({ path, children, emptyLabel, revision = 0, missing }: {
 export interface Page<T> { items: T[]; page: number; pageSize: number; total: number }
 type Filter = { name: 'q' | 'year'; label: string };
 
-export function DataList<T extends { id: string }>({ title, path, filter, children }: {
-  title: string; path: string; filter?: Filter; children: (item: T) => ReactNode;
+export function DataList<T extends { id: string }>({ title, path, filter, revision, children }: {
+  title: string; path: string; filter?: Filter; revision?: number; children: (item: T) => ReactNode;
 }) {
   const [page, goTo] = useState(1);
   const [query, setQuery] = useState('');
@@ -62,7 +62,7 @@ export function DataList<T extends { id: string }>({ title, path, filter, childr
     </form>
   );
   return <Panel title={title} tools={filterForm}>
-    <Data<Page<T>> path={path + '?' + params}>
+    <Data<Page<T>> path={path + '?' + params} revision={revision}>
       {result => <>
         {result.items.length ? result.items.map(item => <article className="dash-item" key={item.id}>{children(item)}</article>) :
           <p className="panel-body meta">{query ? 'Tidak ada data yang cocok dengan filter.' : 'Belum ada data dalam cakupan akses Anda.'}</p>}

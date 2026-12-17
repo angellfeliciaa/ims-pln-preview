@@ -16,8 +16,9 @@ export function Editor({ label, children }: { label: string; children: (close: (
     <div><button className="button small" type="button" onClick={() => setOpen(true)}>{label}</button></div>;
 }
 
-export function EditForm({ action, onSubmit, close, children }: {
+export function EditForm({ action, onSubmit, onBusyChange, close, children }: {
   action: string; onSubmit: (data: FormData) => Promise<void>; close: () => void; children: ReactNode;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -28,12 +29,14 @@ export function EditForm({ action, onSubmit, close, children }: {
     const data = new FormData(event.currentTarget);
     saving.current = true;
     setBusy(true);
+    onBusyChange?.(true);
     setError(null);
     try { await onSubmit(data); }
     catch (failure) { setError(failure); }
     finally {
       saving.current = false;
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
   return <form className="live-stack write-form" onSubmit={submit} aria-label={action} aria-busy={busy}>
@@ -52,10 +55,13 @@ type AuditorRow = { userId: string; fullName: string; username: string };
 
 async function catalog<T>(path: string, signal: AbortSignal, map: (row: T) => Option) {
   const all: Option[] = [];
+  const params = new URLSearchParams({ pageSize: '100' });
+  if (path !== '/audit-units') params.set('isActive', 'true');
   let page = 1;
   let total: number;
   do {
-    const batch = await api.get<Page<T>>(`${path}?isActive=true&page=${page}&pageSize=100`, signal);
+    params.set('page', String(page));
+    const batch = await api.get<Page<T>>(path + '?' + params, signal);
     all.push(...batch.items.map(map));
     total = batch.total;
     if (!batch.items.length) break;
@@ -70,6 +76,10 @@ function useCatalog(path: string) {
     const task = new AbortController();
     const pending = path === '/auditors'
       ? catalog<AuditorRow>(path, task.signal, row => ({ id: row.userId, label: row.fullName + ' · ' + row.username }))
+      : path === '/audit-units'
+      ? catalog<AuditUnit>(path, task.signal, row => ({
+        id: row.id, label: [row.programNumber, row.unitCode, row.unitName, 'Minggu ' + row.weekNo].filter(Boolean).join(' · '),
+      }))
       : catalog<CatalogRow>(path, task.signal, row => ({ id: row.id, label: row.code + ' · ' + row.name }));
     void pending.then(items => { if (!task.signal.aborted) setState({ items }); })
       .catch(error => { if (!task.signal.aborted) setState({ items: null, error }); });
@@ -84,7 +94,7 @@ function Options({ items, previous = [] }: { items: Option[]; previous?: Option[
     <option value={item.id} key={item.id}>{item.label}</option>);
 }
 
-function CatalogSelect({ path, name, label, required, multiple, previous = [] }: {
+export function CatalogSelect({ path, name, label, required, multiple, previous = [] }: {
   path: string; name: string; label: string; required?: boolean; multiple?: boolean; previous?: Option[];
 }) {
   const { items, error } = useCatalog(path);

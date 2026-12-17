@@ -6,6 +6,8 @@ import { can } from '../lib/api';
 import type { Principal } from '../lib/api';
 import { Data, DataList, Panel } from './Data';
 import { AuditUnitDetail, AuditUnits, ProgramDetail, Programs } from './Audit';
+import { Accounts } from './Accounts';
+import type { Role } from './Accounts';
 
 type Section = 'programs' | 'units' | 'standards' | 'users' | 'roles';
 type View =
@@ -51,8 +53,6 @@ function sectionOf(view: View) {
 }
 
 interface Standard { id: string; code: string; name: string; isActive: boolean }
-interface Account { id: string; username: string; fullName: string; positionTitle: string | null; isActive: boolean }
-interface Role { id: string; code: string; name: string; description: string | null; isActive: boolean }
 
 const status = (active: boolean) => <span className={'badge ' + (active ? 'success' : 'neutral')}>{active ? 'Aktif' : 'Nonaktif'}</span>;
 
@@ -177,12 +177,7 @@ export function LiveWorkspace({ principal, logout, changePassword }: {
                 <DataList<Standard> title="Daftar standar" path="/standards" filter={{ name: 'q', label: 'Cari kode atau standar' }}>
                   {row => <><div><h3>{row.code}</h3><p className="meta">{row.name}</p></div>{status(row.isActive)}</>}
                 </DataList>
-              </> : view.type === 'users' ? <>
-                <h1>Akun Pengguna</h1>
-                <DataList<Account> title="Daftar akun" path="/users" filter={{ name: 'q', label: 'Cari nama atau username' }}>
-                  {row => <><div><h3>{row.fullName}</h3><p className="meta">{[row.username, row.positionTitle].filter(Boolean).join(' · ')}</p></div>{status(row.isActive)}</>}
-                </DataList>
-              </> : <>
+              </> : view.type === 'users' ? <Accounts principal={principal} /> : <>
                 <h1>Peran dan Hak Akses</h1>
                 <Panel title="Daftar peran"><Data<Role[]> path="/roles">{roles => roles.length ? roles.map(row =>
                   <article className="dash-item" key={row.id}>

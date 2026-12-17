@@ -45,6 +45,17 @@
 .live-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; flex: 0 1 27rem; min-width: 0; }
 .live-filter :is(input, button) { min-height: 2.65rem; }
 .live-pager { justify-content: space-between; border-top: 1px solid var(--line); }
+.account-row-actions { justify-content: flex-end; }
+.account-dialog { width: min(36rem, calc(100% - 1rem)); }
+.account-dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem; border-bottom: 1px solid var(--line); }
+.account-dialog-head h2 { font-size: 1.15rem; }
+.account-dialog-body { padding: 1rem; }
+.account-dialog .write-form { max-width: none; padding: 0; border: 0; }
+.account-dialog .write-fields legend { font-size: 1rem; }
+.account-receipt { gap: .65rem; padding: .85rem; background: var(--tint); border: 1px solid var(--line); border-radius: .65rem; }
+.account-receipt input { width: 100%; min-width: 0; }
+.account-role-list { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.account-role-list li { display: grid; gap: .2rem; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: .55rem; overflow-wrap: anywhere; }
 .live-stack > h1 { font-size: clamp(1.45rem, 2.1vw, 1.75rem); }
 .write-form { width: 100%; max-width: 48rem; padding: 1rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--surface, white); }
 .write-fields { display: grid; gap: .75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -57,4 +68,8 @@
   .live-profile { max-width: 100%; }
   .live-filter { flex: 1 1 100%; }
   .live-pager { justify-content: flex-start; }
+}
+@media (max-width: 460px) {
+  .dash-item:has(> .account-row-actions) { display: grid; gap: .55rem; overflow-wrap: anywhere; }
+  .account-row-actions { justify-content: flex-start; }
 }
